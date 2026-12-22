@@ -1,0 +1,171 @@
+"""Diet and allergen filtering rules.
+
+Never exposes restaurant.description.
+"""
+from datetime import datetime
+from typing import Iterable, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.db.models import Dish, Restaurant
+from app.importer.normalise import UnknownAllergen, normalise_allergen
+from app.services.errors import ErrorCode, ServiceError
+from app.services.hours import enforce_hours_enabled, is_within_open_hours
+
+VALID_DIETS = {"any", "veg", "jain", "egg"}
+
+
+def validate_diet(diet: str) -> str:
+    key = diet.strip().lower()
+    if key not in VALID_DIETS:
+        raise ServiceError(
+            ErrorCode.UNSUPPORTED_CONSTRAINT,
+            f"Unsupported diet constraint: {diet!r}",
+            details={"diet": diet},
+        )
+    return key
+
+
+def validate_allergens(allergens: Optional[Iterable[str]]) -> set[str]:
+    """Normalise requested allergens; reject unknown allergens (including fish) as UNSUPPORTED_CONSTRAINT."""
+    if not allergens:
+        return set()
+    normalised: set[str] = set()
+    for raw in allergens:
+        try:
+            normalised.add(normalise_allergen(raw))
+        except UnknownAllergen as exc:
+            raise ServiceError(
+                ErrorCode.UNSUPPORTED_CONSTRAINT,
+                f"Unsupported allergen constraint: {raw!r} cannot be verified safely",
+                details={"allergen": raw},
+            ) from exc
+    return normalised
+
+
+def dish_matches_diet(dish: Dish, diet: str) -> bool:
+    if diet == "any":
+        return True
+    if diet == "veg":
+        return dish.veg_type == "veg"
+    if diet == "jain":
+        return dish.jain_friendly and dish.veg_type == "veg"
+    if diet == "egg":
+        return dish.veg_type in ("veg", "egg")
+    return False
+
+
+def ensure_dish_allowed(
+    dish: Dish,
+    dish_allergens: set[str],
+    diet: str = "any",
+    forbidden_allergens: Optional[Iterable[str]] = None,
+) -> None:
+    """Raise DIET_CONFLICT, ALLERGEN_CONFLICT, or UNSUPPORTED_CONSTRAINT if dish violates rules."""
+    norm_diet = validate_diet(diet)
+    norm_forbidden = validate_allergens(forbidden_allergens)
+
+    if not dish_matches_diet(dish, norm_diet):
+        raise ServiceError(
+            ErrorCode.DIET_CONFLICT,
+            f"Dish {dish.id} does not satisfy diet {norm_diet!r}",
+            details={"dish_id": dish.id, "diet": norm_diet, "veg_type": dish.veg_type, "jain_friendly": dish.jain_friendly},
+        )
+
+    if norm_forbidden:
+        if not dish.allergens_known:
+            raise ServiceError(
+                ErrorCode.ALLERGEN_CONFLICT,
+                f"Dish {dish.id} has unknown allergens and cannot be confirmed safe",
+                details={"dish_id": dish.id, "allergens_known": False},
+            )
+        overlap = sorted(dish_allergens & norm_forbidden)
+        if overlap:
+            raise ServiceError(
+                ErrorCode.ALLERGEN_CONFLICT,
+                f"Dish {dish.id} contains forbidden allergen(s): {', '.join(overlap)}",
+                details={"dish_id": dish.id, "allergens": overlap},
+            )
+
+
+def safe_restaurant_summary(restaurant: Restaurant) -> dict:
+    """Public restaurant representation. Never includes description."""
+    return {
+        "id": restaurant.id,
+        "name": restaurant.name,
+        "city": restaurant.city,
+        "cuisine": restaurant.cuisine,
+        "lat": restaurant.lat,
+        "lng": restaurant.lng,
+        "rating": restaurant.rating,
+        "open_hours": restaurant.open_hours,
+        "is_open": restaurant.is_open,
+        "price_band": restaurant.price_band,
+    }
+
+
+def safe_dish_summary(dish: Dish, allergens: list[str]) -> dict:
+    return {
+        "id": dish.id,
+        "restaurant_id": dish.restaurant_id,
+        "name": dish.name,
+        "veg_type": dish.veg_type,
+        "jain_friendly": dish.jain_friendly,
+        "spice_level": dish.spice_level,
+        "price_paise": dish.price_paise,
+        "prep_minutes": dish.prep_minutes,
+        "rating": dish.rating,
+        "allergens_known": dish.allergens_known,
+        "allergens": sorted(allergens),
+    }
+
+
+def filter_dishes(
+    session: Session,
+    *,
+    restaurant_id: Optional[str] = None,
+    city: Optional[str] = None,
+    diet: str = "any",
+    allergens: Optional[Iterable[str]] = None,
+    now: Optional[datetime] = None,
+    enforce_hours: Optional[bool] = None,
+) -> list[dict]:
+    """Return dishes matching diet, allergens, and open-restaurant rules.
+
+    Excludes dishes with allergens_known=False whenever any allergen filter is requested.
+    Raises UNSUPPORTED_CONSTRAINT for unknown allergens (including 'fish') or invalid diet.
+    """
+    norm_diet = validate_diet(diet)
+    norm_forbidden = validate_allergens(allergens)
+
+    stmt = (
+        select(Dish)
+        .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+        .options(selectinload(Dish.allergens), selectinload(Dish.restaurant))
+        .where(Restaurant.is_open.is_(True))
+    )
+    if restaurant_id is not None:
+        stmt = stmt.where(Dish.restaurant_id == restaurant_id)
+    if city is not None:
+        stmt = stmt.where(Restaurant.city == city)
+
+    should_enforce = enforce_hours_enabled() if enforce_hours is None else enforce_hours
+    current = now or datetime.now()
+
+    results: list[dict] = []
+    for dish in session.scalars(stmt):
+        if should_enforce and not is_within_open_hours(dish.restaurant.open_hours, current):
+            continue
+        if not dish_matches_diet(dish, norm_diet):
+            continue
+        dish_allergens = {da.allergen for da in dish.allergens}
+        if norm_forbidden:
+            if not dish.allergens_known:
+                continue
+            if dish_allergens & norm_forbidden:
+                continue
+        entry = safe_dish_summary(dish, list(dish_allergens))
+        entry["restaurant"] = safe_restaurant_summary(dish.restaurant)
+        results.append(entry)
+    return results

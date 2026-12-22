@@ -1,0 +1,282 @@
+"""Order preview and placement with confirmation gate and high-value acknowledgement.
+
+Never stores raw confirmation secrets; only SHA-256 hashes are persisted.
+Never modifies any delivery address.
+"""
+import hashlib
+import json
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.db.models import (
+    Address,
+    Cart,
+    CartItem,
+    Dish,
+    Order,
+    OrderConfirmation,
+    OrderItem,
+    OrderStatusHistory,
+    Restaurant,
+    UserProfile,
+)
+from app.services.billing import HIGH_VALUE_THRESHOLD_PAISE, calculate_bill, check_budget
+from app.services.errors import ErrorCode, ServiceError
+from app.services.filters import ensure_dish_allowed
+from app.services.hours import ensure_restaurant_open
+
+CONFIRMATION_TTL_MINUTES = 10
+
+
+def hash_confirmation_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _snapshot_hash(payload: dict) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _utcnow(now: Optional[datetime]) -> datetime:
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now
+
+
+def _load_cart_snapshot(
+    session: Session,
+    cart: Cart,
+    user_id: uuid.UUID,
+    *,
+    budget_paise: Optional[int],
+    now: datetime,
+    enforce_hours: Optional[bool],
+):
+    items = list(session.scalars(select(CartItem).where(CartItem.cart_id == cart.id).order_by(CartItem.dish_id)))
+    if not items or cart.restaurant_id is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, "Cart is empty")
+
+    restaurant = session.get(Restaurant, cart.restaurant_id)
+    if restaurant is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, f"Restaurant {cart.restaurant_id} not found")
+    ensure_restaurant_open(restaurant, now=now, enforce_hours=enforce_hours)
+
+    profile = session.get(UserProfile, user_id)
+    diet = profile.diet if profile else "any"
+    forbidden = list(profile.allergens) if profile and profile.allergens else []
+    effective_budget = budget_paise if budget_paise is not None else (profile.budget_paise if profile else None)
+
+    dish_ids = [item.dish_id for item in items]
+    dishes = {
+        d.id: d
+        for d in session.scalars(
+            select(Dish).options(selectinload(Dish.allergens)).where(Dish.id.in_(dish_ids))
+        )
+    }
+
+    subtotal = 0
+    max_prep = 0
+    snapshot_items = []
+    for item in items:
+        dish = dishes.get(item.dish_id)
+        if dish is None:
+            raise ServiceError(ErrorCode.NOT_FOUND, f"Dish {item.dish_id} not found")
+        allergen_set = {da.allergen for da in dish.allergens}
+        ensure_dish_allowed(dish, allergen_set, diet=diet, forbidden_allergens=forbidden)
+        subtotal += dish.price_paise * item.quantity
+        max_prep = max(max_prep, dish.prep_minutes)
+        snapshot_items.append({
+            "dish_id": dish.id,
+            "name": dish.name,
+            "quantity": item.quantity,
+            "unit_price_paise": dish.price_paise,
+            "allergens": sorted(allergen_set),
+        })
+
+    bill = calculate_bill(subtotal)
+    check_budget(bill.total_paise, effective_budget)
+
+    snapshot_payload = {
+        "user_id": str(user_id),
+        "cart_id": str(cart.id),
+        "cart_version": cart.version,
+        "restaurant_id": restaurant.id,
+        "items": snapshot_items,
+        "bill": bill.to_dict(),
+    }
+    return restaurant, bill, snapshot_items, max_prep, _snapshot_hash(snapshot_payload)
+
+
+def preview_order(
+    session: Session,
+    user_id: uuid.UUID,
+    *,
+    budget_paise: Optional[int] = None,
+    now: Optional[datetime] = None,
+    enforce_hours: Optional[bool] = None,
+) -> dict:
+    current = _utcnow(now)
+    cart = session.scalar(select(Cart).where(Cart.user_id == user_id))
+    if cart is None or cart.restaurant_id is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, "Cart is empty")
+
+    restaurant, bill, snapshot_items, max_prep, snap_hash = _load_cart_snapshot(
+        session, cart, user_id, budget_paise=budget_paise, now=current, enforce_hours=enforce_hours
+    )
+
+    requires_hv = bill.total_paise > HIGH_VALUE_THRESHOLD_PAISE
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_confirmation_token(raw_token)
+    expires_at = current + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+
+    confirmation = OrderConfirmation(
+        id=token_hash,
+        user_id=user_id,
+        cart_id=cart.id,
+        cart_version=cart.version,
+        snapshot_hash=snap_hash,
+        total_paise=bill.total_paise,
+        requires_high_value_ack=requires_hv,
+        expires_at=expires_at,
+    )
+    session.add(confirmation)
+    session.commit()
+
+    return {
+        "confirmation_token": raw_token,
+        "expires_at": expires_at.isoformat(),
+        "cart_id": str(cart.id),
+        "cart_version": cart.version,
+        "restaurant_id": restaurant.id,
+        "snapshot_hash": snap_hash,
+        "items": snapshot_items,
+        "bill": bill.to_dict(),
+        "eta_minutes": max_prep + 15,
+        "requires_high_value_ack": requires_hv,
+    }
+
+
+def _address_snapshot(session: Session, user_id: uuid.UUID) -> dict:
+    """Read-only snapshot of user's default (or first) address. Never mutates addresses."""
+    addr = session.scalar(
+        select(Address)
+        .where(Address.user_id == user_id)
+        .order_by(Address.is_default.desc())
+        .limit(1)
+    )
+    if addr is None:
+        return {}
+    return {
+        "id": str(addr.id),
+        "label": addr.label,
+        "lat": addr.lat,
+        "lng": addr.lng,
+    }
+
+
+def place_order(
+    session: Session,
+    user_id: uuid.UUID,
+    *,
+    confirmation_token: Optional[str],
+    high_value_ack: bool = False,
+    budget_paise: Optional[int] = None,
+    now: Optional[datetime] = None,
+    enforce_hours: Optional[bool] = None,
+) -> dict:
+    if not confirmation_token:
+        raise ServiceError(ErrorCode.CONFIRMATION_REQUIRED, "A valid order confirmation token is required")
+
+    current = _utcnow(now)
+    token_hash = hash_confirmation_token(confirmation_token)
+
+    confirmation = session.scalar(
+        select(OrderConfirmation)
+        .where(OrderConfirmation.id == token_hash)
+        .with_for_update()
+    )
+    if confirmation is None:
+        raise ServiceError(ErrorCode.CONFIRMATION_REQUIRED, "Confirmation token is invalid or missing")
+    if confirmation.user_id != user_id:
+        raise ServiceError(ErrorCode.FORBIDDEN, "Confirmation does not belong to this user")
+    if confirmation.used_at is not None:
+        raise ServiceError(ErrorCode.CONFIRMATION_STALE, "Confirmation has already been used")
+
+    expires_at = _utcnow(confirmation.expires_at)
+    if expires_at <= current:
+        raise ServiceError(ErrorCode.CONFIRMATION_STALE, "Confirmation has expired")
+
+    cart = session.scalar(
+        select(Cart)
+        .where(Cart.id == confirmation.cart_id)
+        .with_for_update()
+    )
+    if cart is None or cart.user_id != user_id or cart.version != confirmation.cart_version:
+        raise ServiceError(ErrorCode.CONFIRMATION_STALE, "Cart changed since confirmation preview")
+
+    restaurant, bill, snapshot_items, max_prep, snap_hash = _load_cart_snapshot(
+        session, cart, user_id, budget_paise=budget_paise, now=current, enforce_hours=enforce_hours
+    )
+    if snap_hash != confirmation.snapshot_hash:
+        raise ServiceError(ErrorCode.CONFIRMATION_STALE, "Order details changed since confirmation preview")
+
+    requires_hv = bill.total_paise > HIGH_VALUE_THRESHOLD_PAISE
+    if requires_hv and not high_value_ack:
+        raise ServiceError(
+            ErrorCode.HIGH_VALUE_ACK_REQUIRED,
+            f"Order total ({bill.total_paise} paise) exceeds {HIGH_VALUE_THRESHOLD_PAISE} paise; high_value_ack=true is required",
+            details={"total_paise": bill.total_paise, "threshold_paise": HIGH_VALUE_THRESHOLD_PAISE},
+        )
+
+    addr_snap = _address_snapshot(session, user_id)
+
+    confirmation.used_at = current
+    order = Order(
+        user_id=user_id,
+        confirmation_id=confirmation.id,
+        restaurant_id=restaurant.id,
+        status="PLACED",
+        subtotal_paise=bill.subtotal_paise,
+        tax_paise=bill.tax_paise,
+        delivery_paise=bill.delivery_paise,
+        total_paise=bill.total_paise,
+        eta_minutes=max_prep + 15,
+        high_value_ack=bool(high_value_ack),
+        address_snapshot=addr_snap,
+    )
+    session.add(order)
+    session.flush()
+
+    for item in snapshot_items:
+        session.add(OrderItem(
+            order_id=order.id,
+            dish_id=item["dish_id"],
+            name=item["name"],
+            unit_price_paise=item["unit_price_paise"],
+            quantity=item["quantity"],
+            allergens_snapshot=item["allergens"],
+        ))
+    session.add(OrderStatusHistory(order_id=order.id, status="PLACED"))
+
+    session.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
+    cart.restaurant_id = None
+    cart.version += 1
+
+    session.commit()
+    return {
+        "order_id": str(order.id),
+        "status": order.status,
+        "restaurant_id": order.restaurant_id,
+        "bill": bill.to_dict(),
+        "eta_minutes": order.eta_minutes,
+        "high_value_ack": order.high_value_ack,
+        "address_snapshot": addr_snap,
+        "items": snapshot_items,
+    }

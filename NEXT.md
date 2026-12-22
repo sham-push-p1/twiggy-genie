@@ -24,9 +24,17 @@
   - `app/services/orders.py`: `preview_order` creates 10-minute confirmation bound to user/cart/version/snapshot_hash (only SHA-256 hash stored, never raw token); `place_order` validates owner/expiry/unused/version/snapshot_hash using `SELECT ... FOR UPDATE`, enforces `high_value_ack` above 200000 paise, snapshots default address read-only, sets `used_at` and inserts order in the same transaction
   - `app/services/__init__.py`: public exports
   - `pytest tests_services.py`: 10 passed (covering all rules including single-use confirmation and changed-cart invalidation)
+- Phase 4 (part 1): FastAPI REST API in `app/api/` + `app/main.py` + `app/db/session.py`
+  - `app/db/session.py`: SQLAlchemy engine/session factory and FastAPI `get_db` dependency
+  - `app/api/errors.py`: HTTP status mapping for all 12 `ErrorCode` values
+  - `app/api/auth.py`: bearer-token auth storing only SHA-256 hash in `access_tokens.token_hash`; `ENABLE_EVAL_TOKENS` gate for eval token issuance
+  - `app/api/schemas.py`: Pydantic v2 request schemas
+  - `app/api/routes.py`: `/health`, `/auth/eval-token`, `/restaurants`, `/dishes`, `/cart`, `/cart/items`, `/cart/items/{dish_id}`, `/orders/preview`, `/orders`, `/orders/{order_id}` (all delegating to `app/services/`, never exposing `restaurant.description`)
+  - `app/main.py`: FastAPI app entrypoint
+  - `pytest tests_importer_normalise.py tests_services.py tests_api.py`: 21 passed
 
 ## Next
-- Phase 4: REST API and MCP server (both calling `app/services/`)
+- Phase 4 (part 2): MCP server with eight tools calling `app/services/`
 - Phase 5: Genie agent (LangGraph)
 - Phase 6: security tests (allergens, diets, budgets, injection)
 - Phase 7: Next.js frontend and 25+ intent evaluation

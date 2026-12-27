@@ -14,7 +14,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.models import (
-    Address,
     Cart,
     CartItem,
     Dish,
@@ -28,9 +27,11 @@ from app.db.models import (
 from app.services.billing import HIGH_VALUE_THRESHOLD_PAISE, calculate_bill, check_budget
 from app.services.errors import ErrorCode, ServiceError
 from app.services.filters import ensure_dish_allowed
+from app.services.geo import calculate_eta_minutes, resolve_delivery_point
 from app.services.hours import ensure_restaurant_open
 
 CONFIRMATION_TTL_MINUTES = 10
+CANCELLABLE_STATUSES = {"PLACED", "ACCEPTED"}
 
 
 def hash_confirmation_token(raw_token: str) -> str:
@@ -149,6 +150,9 @@ def preview_order(
     session.add(confirmation)
     session.commit()
 
+    dest_lat, dest_lng, addr_snap = resolve_delivery_point(session, user_id, restaurant)
+    eta_minutes = calculate_eta_minutes(max_prep, restaurant, dest_lat, dest_lng)
+
     return {
         "confirmation_token": raw_token,
         "expires_at": expires_at.isoformat(),
@@ -158,27 +162,15 @@ def preview_order(
         "snapshot_hash": snap_hash,
         "items": snapshot_items,
         "bill": bill.to_dict(),
-        "eta_minutes": max_prep + 15,
+        "eta_minutes": eta_minutes,
+        "address_snapshot": addr_snap,
         "requires_high_value_ack": requires_hv,
     }
 
 
-def _address_snapshot(session: Session, user_id: uuid.UUID) -> dict:
-    """Read-only snapshot of user's default (or first) address. Never mutates addresses."""
-    addr = session.scalar(
-        select(Address)
-        .where(Address.user_id == user_id)
-        .order_by(Address.is_default.desc())
-        .limit(1)
-    )
-    if addr is None:
-        return {}
-    return {
-        "id": str(addr.id),
-        "label": addr.label,
-        "lat": addr.lat,
-        "lng": addr.lng,
-    }
+def _address_snapshot(session: Session, user_id: uuid.UUID, restaurant: Restaurant) -> tuple[float, float, dict]:
+    """Read-only snapshot of user's default address or city centroid."""
+    return resolve_delivery_point(session, user_id, restaurant)
 
 
 def place_order(
@@ -235,7 +227,8 @@ def place_order(
             details={"total_paise": bill.total_paise, "threshold_paise": HIGH_VALUE_THRESHOLD_PAISE},
         )
 
-    addr_snap = _address_snapshot(session, user_id)
+    dest_lat, dest_lng, addr_snap = _address_snapshot(session, user_id, restaurant)
+    eta_minutes = calculate_eta_minutes(max_prep, restaurant, dest_lat, dest_lng)
 
     confirmation.used_at = current
     order = Order(
@@ -247,7 +240,7 @@ def place_order(
         tax_paise=bill.tax_paise,
         delivery_paise=bill.delivery_paise,
         total_paise=bill.total_paise,
-        eta_minutes=max_prep + 15,
+        eta_minutes=eta_minutes,
         high_value_ack=bool(high_value_ack),
         address_snapshot=addr_snap,
     )
@@ -280,3 +273,78 @@ def place_order(
         "address_snapshot": addr_snap,
         "items": snapshot_items,
     }
+
+
+def serialize_order(order: Order) -> dict:
+    return {
+        "order_id": str(order.id),
+        "restaurant_id": order.restaurant_id,
+        "status": order.status,
+        "bill": {
+            "subtotal_paise": order.subtotal_paise,
+            "tax_paise": order.tax_paise,
+            "delivery_paise": order.delivery_paise,
+            "total_paise": order.total_paise,
+        },
+        "eta_minutes": order.eta_minutes,
+        "high_value_ack": order.high_value_ack,
+        "address_snapshot": order.address_snapshot,
+        "created_at": order.created_at.isoformat() if order.created_at else None,
+        "items": [
+            {
+                "dish_id": item.dish_id,
+                "name": item.name,
+                "unit_price_paise": item.unit_price_paise,
+                "quantity": item.quantity,
+                "allergens": item.allergens_snapshot,
+            }
+            for item in order.items
+        ],
+    }
+
+
+def list_orders_for_user(session: Session, user_id: uuid.UUID) -> list[dict]:
+    orders = session.scalars(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.user_id == user_id)
+        .order_by(Order.created_at.desc())
+    )
+    return [serialize_order(o) for o in orders]
+
+
+def get_order_for_user(session: Session, user_id: uuid.UUID, order_id: uuid.UUID) -> dict:
+    order = session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order_id)
+    )
+    if order is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, f"Order {order_id} not found")
+    if order.user_id != user_id:
+        raise ServiceError(ErrorCode.FORBIDDEN, "Order does not belong to this user")
+    return serialize_order(order)
+
+
+def cancel_order(session: Session, user_id: uuid.UUID, order_id: uuid.UUID) -> dict:
+    """Cancel an order owned by user_id only if status is PLACED or ACCEPTED."""
+    order = session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order_id)
+        .with_for_update()
+    )
+    if order is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, f"Order {order_id} not found")
+    if order.user_id != user_id:
+        raise ServiceError(ErrorCode.FORBIDDEN, "Order does not belong to this user")
+    if order.status not in CANCELLABLE_STATUSES:
+        raise ServiceError(
+            ErrorCode.UNSUPPORTED_CONSTRAINT,
+            f"Order in status {order.status} cannot be cancelled",
+            details={"status": order.status, "cancellable": sorted(CANCELLABLE_STATUSES)},
+        )
+    order.status = "CANCELLED"
+    session.add(OrderStatusHistory(order_id=order.id, status="CANCELLED"))
+    session.commit()
+    return serialize_order(order)

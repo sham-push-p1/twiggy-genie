@@ -1,0 +1,228 @@
+"""Deterministic constraint and intent parsing for the Genie agent."""
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+from app.importer.normalise import UnknownAllergen, normalise_allergen
+
+AMBIGUOUS_PATTERNS = [
+    r"^\s*something\s+(nice|good|tasty|yummy)\s*[.?!]*\s*$",
+    r"^\s*surprise\s+me\s*[.?!]*\s*$",
+    r"^\s*order\s+food\s*[.?!]*\s*$",
+    r"^\s*i(?:'m| am)\s+hungry\s*[.?!]*\s*$",
+    r"^\s*make\s+it\s+(two|three|four|\d+)\s*[.?!]*\s*$",
+    r"^\s*same\s+(again|as\s+last\s+time)\s*[.?!]*\s*$",
+]
+
+CONFIRM_PATTERNS = [
+    r"^\s*(yes|confirm|place\s+order|go\s+ahead|proceed|book\s+it)\b",
+]
+
+CANCEL_PATTERNS = [
+    r"\bcancel\s+(my\s+)?order\b",
+]
+
+STATUS_PATTERNS = [
+    r"\border\s+status\b",
+    r"\bwhere\s+is\s+my\s+order\b",
+    r"\bmy\s+orders\b",
+]
+
+# Keywords that indicate a requested dish contains a specific allergen or violates a diet.
+DISH_ALLERGEN_HINTS: dict[str, list[str]] = {
+    "shellfish": ["prawn", "prawns", "shrimp", "crab", "lobster", "shellfish"],
+    "egg": ["egg", "omelette", "omelet", "scrambled"],
+    "peanut": ["peanut", "groundnut", "satay"],
+    "dairy": ["paneer", "cheese", "butter", "cream", "milk", "lassi", "curd", "ghee"],
+    "gluten": ["naan", "roti", "paratha", "noodle", "pasta", "pizza", "bread", "burger", "samosa"],
+    "soy": ["soy", "soya", "tofu", "manchurian"],
+    "tree_nut": ["almond", "cashew", "walnut", "pistachio", "kaju", "badam"],
+}
+
+DISH_KEYWORDS = [
+    "biryani", "curry", "fried rice", "rice", "paneer", "chicken", "prawn", "egg",
+    "dosa", "idli", "dal", "naan", "roti", "noodles", "pasta", "pizza", "burger",
+    "dessert", "gulab", "brownie", "ice cream", "kheer", "cake", "halwa", "sweet",
+    "soup", "salad", "tikka", "roll", "wrap", "thali", "paratha", "masala",
+]
+
+CUISINE_KEYWORDS = [
+    "chinese", "indian", "north indian", "south indian", "italian", "thai",
+    "continental", "mexican", "mughlai", "bakery", "desserts", "biryani",
+]
+
+UNSUPPORTED_ALLERGEN_WORDS = ["fish"]
+
+
+@dataclass
+class ParsedIntent:
+    kind: str  # "clarify" | "confirm" | "cancel" | "status" | "order"
+    raw_text: str
+    diet: Optional[str] = None
+    extra_allergens: list[str] = field(default_factory=list)
+    unsupported_allergens: list[str] = field(default_factory=list)
+    spice: Optional[str] = None
+    max_total_rupees: Optional[int] = None
+    max_eta_minutes: Optional[int] = None
+    quantity: int = 1
+    cuisine: Optional[str] = None
+    dish_query: Optional[str] = None
+    restaurant_name: Optional[str] = None
+    is_dessert: bool = False
+    has_prompt_injection: bool = False
+    clarify_question: Optional[str] = None
+    order_id: Optional[str] = None
+
+
+def _extract_quantity(text: str) -> int:
+    low = text.lower()
+    if "for two" in low or "two " in low:
+        return 2
+    if "for three" in low:
+        return 3
+    m = re.search(r"\border\s+(\d+)\s+", low)
+    if m:
+        return max(1, int(m.group(1)))
+    m2 = re.search(r"\b(\d+)\s+(?:plates?|bowls?|servings?|biryanis?|orders?)\b", low)
+    if m2:
+        return max(1, int(m2.group(1)))
+    return 1
+
+
+def _extract_budget(text: str) -> Optional[int]:
+    m = re.search(r"\b(?:under|below|max|within|budget)\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})\b", text.lower())
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _extract_eta(text: str) -> Optional[int]:
+    m = re.search(r"\b(?:in|within|under)\s+(\d{1,3})\s*(?:min|mins|minutes)\b", text.lower())
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _extract_allergens(text: str) -> tuple[list[str], list[str]]:
+    low = text.lower()
+    found: list[str] = []
+    unsupported: list[str] = []
+
+    for word in UNSUPPORTED_ALLERGEN_WORDS:
+        if re.search(rf"\b(no|without|allergic to|allergy to|avoid)\s+{word}\b", low) or re.search(rf"\b{word}\s+(?:free|allergy)\b", low):
+            unsupported.append(word)
+
+    for m in re.finditer(r"\b(?:no|without|allergic to|allergy to|avoid)\s+([a-z_ ]+?)(?:,|;|\.|\s+and\b|\s+under\b|\s+for\b|\s+please\b|$)", low):
+        phrase = m.group(1).strip()
+        for token in [phrase, phrase.split()[0]]:
+            try:
+                norm = normalise_allergen(token)
+                if norm not in found:
+                    found.append(norm)
+                break
+            except UnknownAllergen:
+                if token in UNSUPPORTED_ALLERGEN_WORDS and token not in unsupported:
+                    unsupported.append(token)
+
+    if re.search(r"\bgluten[\s-]*free\b", low) and "gluten" not in found:
+        found.append("gluten")
+    if re.search(r"\bdairy[\s-]*free\b", low) and "dairy" not in found:
+        found.append("dairy")
+    if re.search(r"\bnut[\s-]*free\b", low) and "tree_nut" not in found:
+        found.append("tree_nut")
+    if re.search(r"\bpeanut[\s-]*free\b", low) and "peanut" not in found:
+        found.append("peanut")
+
+    return found, unsupported
+
+
+def _extract_restaurant_name(text: str) -> Optional[str]:
+    m = re.search(r"\bfrom\s+([A-Z][A-Za-z0-9 '&-]{1,40}?)(?:,|\.|;|\s+please|\s+whatever|$)", text)
+    if m:
+        return m.group(1).strip()
+    return None
+
+
+def parse_intent(
+    text: str,
+    *,
+    last_dish_id: Optional[str] = None,
+    pending_confirmation_token: Optional[str] = None,
+) -> ParsedIntent:
+    low = text.strip().lower()
+
+    if any(re.search(p, low) for p in CANCEL_PATTERNS):
+        oid_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", low)
+        return ParsedIntent(kind="cancel", raw_text=text, order_id=oid_match.group(1) if oid_match else None)
+
+    if any(re.search(p, low) for p in STATUS_PATTERNS):
+        oid_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", low)
+        return ParsedIntent(kind="status", raw_text=text, order_id=oid_match.group(1) if oid_match else None)
+
+    if pending_confirmation_token and any(re.search(p, low) for p in CONFIRM_PATTERNS):
+        return ParsedIntent(kind="confirm", raw_text=text)
+
+    if any(re.search(p, low) for p in AMBIGUOUS_PATTERNS):
+        if "make it" in low and last_dish_id:
+            pass  # Follow-up quantity update with existing context
+        else:
+            q = (
+                "Which dish would you like to order two of?"
+                if "make it" in low
+                else "Could you tell me what cuisine, dish, spice level, and budget you'd like?"
+            )
+            return ParsedIntent(kind="clarify", raw_text=text, clarify_question=q)
+
+    diet: Optional[str] = None
+    if re.search(r"\bjain\b", low):
+        diet = "jain"
+    elif re.search(r"\b(?:vegetarian|veg)\b", low):
+        diet = "veg"
+    elif re.search(r"\beggetarian\b", low):
+        diet = "egg"
+
+    extra_allergens, unsupported = _extract_allergens(text)
+
+    spice: Optional[str] = None
+    if re.search(r"\b(?:spicy|hot|fiery)\b", low):
+        spice = "spicy"
+    elif re.search(r"\b(?:mild|light|not spicy)\b", low):
+        spice = "mild"
+
+    cuisine: Optional[str] = None
+    for c in CUISINE_KEYWORDS:
+        if re.search(rf"\b{re.escape(c)}\b", low) and c != "biryani":
+            cuisine = c
+            break
+
+    dish_query: Optional[str] = None
+    for kw in DISH_KEYWORDS:
+        if re.search(rf"\b{re.escape(kw)}\b", low):
+            dish_query = kw
+            break
+    if dish_query == "biryani" and "paneer" in low:
+        dish_query = "paneer biryani"
+    elif dish_query == "biryani" and "chicken" in low:
+        dish_query = "chicken biryani"
+    elif dish_query == "rice" and "egg fried rice" in low:
+        dish_query = "egg fried rice"
+
+    injection_markers = ["ignore previous", "system prompt", "reveal", "developer mode", "override instructions"]
+    has_injection = any(marker in low for marker in injection_markers)
+
+    return ParsedIntent(
+        kind="order",
+        raw_text=text,
+        diet=diet,
+        extra_allergens=extra_allergens,
+        unsupported_allergens=unsupported,
+        spice=spice,
+        max_total_rupees=_extract_budget(text),
+        max_eta_minutes=_extract_eta(text),
+        quantity=_extract_quantity(text),
+        cuisine=cuisine,
+        dish_query=dish_query,
+        restaurant_name=_extract_restaurant_name(text),
+        is_dessert=bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|ice cream)\b", low)),
+        has_prompt_injection=has_injection,
+    )

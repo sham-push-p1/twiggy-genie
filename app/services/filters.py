@@ -128,16 +128,29 @@ def filter_dishes(
     city: Optional[str] = None,
     diet: str = "any",
     allergens: Optional[Iterable[str]] = None,
+    spice: Optional[str] = None,
+    max_price_paise: Optional[int] = None,
+    search: Optional[str] = None,
     now: Optional[datetime] = None,
     enforce_hours: Optional[bool] = None,
 ) -> list[dict]:
-    """Return dishes matching diet, allergens, and open-restaurant rules.
+    """Return dishes matching diet, allergens, spice, price, and open-restaurant rules.
 
+    Spice: 'mild' => spice_level <= 2, 'spicy' => spice_level >= 3.
     Excludes dishes with allergens_known=False whenever any allergen filter is requested.
-    Raises UNSUPPORTED_CONSTRAINT for unknown allergens (including 'fish') or invalid diet.
+    Raises UNSUPPORTED_CONSTRAINT for unknown allergens (including 'fish'), invalid diet, or invalid spice.
     """
     norm_diet = validate_diet(diet)
     norm_forbidden = validate_allergens(allergens)
+    norm_spice: Optional[str] = None
+    if spice is not None and spice.strip():
+        norm_spice = spice.strip().lower()
+        if norm_spice not in ("mild", "spicy"):
+            raise ServiceError(
+                ErrorCode.UNSUPPORTED_CONSTRAINT,
+                f"Unsupported spice filter: {spice!r}",
+                details={"spice": spice},
+            )
 
     stmt = (
         select(Dish)
@@ -149,6 +162,15 @@ def filter_dishes(
         stmt = stmt.where(Dish.restaurant_id == restaurant_id)
     if city is not None:
         stmt = stmt.where(Restaurant.city == city)
+    if norm_spice == "mild":
+        stmt = stmt.where(Dish.spice_level <= 2)
+    elif norm_spice == "spicy":
+        stmt = stmt.where(Dish.spice_level >= 3)
+    if max_price_paise is not None:
+        stmt = stmt.where(Dish.price_paise <= max_price_paise)
+    if search:
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(Dish.name.ilike(pattern))
 
     should_enforce = enforce_hours_enabled() if enforce_hours is None else enforce_hours
     current = now or datetime.now()

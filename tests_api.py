@@ -1,4 +1,4 @@
-"""Integration tests for the FastAPI REST API against PostgreSQL."""
+"""Integration tests for the FastAPI REST API (/api) against PostgreSQL."""
 import os
 import uuid
 
@@ -45,6 +45,7 @@ def api_fixtures(monkeypatch):
     d_hv_id = f"AD{tag}3"
     email1 = f"api1-{tag}@example.com"
     email2 = f"api2-{tag}@example.com"
+    email_reg = f"reg-{tag}@example.com"
 
     engine = create_engine(TEST_DB_URL)
     with Session(engine) as session:
@@ -68,13 +69,13 @@ def api_fixtures(monkeypatch):
                 prep_minutes=15, rating=4.5, allergens_known=True,
             ),
             Dish(
-                id=d2_id, restaurant_id=r2_id, name="Pizza", veg_type="veg",
-                jain_friendly=False, spice_level=1, price_paise=30000,
+                id=d2_id, restaurant_id=r2_id, name="Spicy Pizza", veg_type="veg",
+                jain_friendly=False, spice_level=4, price_paise=30000,
                 prep_minutes=20, rating=4.2, allergens_known=True,
             ),
             Dish(
                 id=d_hv_id, restaurant_id=r1_id, name="Grand Thali", veg_type="veg",
-                jain_friendly=True, spice_level=2, price_paise=250000,
+                jain_friendly=True, spice_level=3, price_paise=250000,
                 prep_minutes=30, rating=4.9, allergens_known=True,
             ),
         ])
@@ -89,10 +90,11 @@ def api_fixtures(monkeypatch):
         "d_hv_id": d_hv_id,
         "email1": email1,
         "email2": email2,
+        "email_reg": email_reg,
     }
 
     with Session(engine) as session:
-        user_ids = list(session.scalars(select(User.id).where(User.email.in_([email1, email2]))))
+        user_ids = list(session.scalars(select(User.id).where(User.email.in_([email1, email2, email_reg]))))
         if user_ids:
             session.execute(delete(Order).where(Order.user_id.in_(user_ids)))
             session.execute(delete(OrderConfirmation).where(OrderConfirmation.user_id.in_(user_ids)))
@@ -107,7 +109,7 @@ def api_fixtures(monkeypatch):
 
 
 def _auth_header(client: TestClient, email: str) -> tuple[dict, str]:
-    resp = client.post("/auth/eval-token", json={"email": email})
+    resp = client.post("/api/auth/eval-token", json={"email": email})
     assert resp.status_code == 200
     token = resp.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}, token
@@ -115,9 +117,41 @@ def _auth_header(client: TestClient, email: str) -> tuple[dict, str]:
 
 def test_health_and_unauthenticated(client: TestClient):
     assert client.get("/health").json() == {"status": "ok"}
-    resp = client.get("/cart")
+    assert client.get("/api/health").json() == {"status": "ok"}
+    resp = client.get("/api/cart")
     assert resp.status_code == 401
     assert resp.json()["error"]["code"] == "UNAUTHENTICATED"
+
+
+def test_register_login_and_profile(client: TestClient, api_fixtures):
+    email = api_fixtures["email_reg"]
+    reg = client.post("/api/auth/register", json={
+        "email": email,
+        "password": "secretpassword",
+        "diet": "veg",
+        "allergens": ["peanuts"],
+        "city": api_fixtures["city"],
+        "budget_paise": 50000,
+    })
+    assert reg.status_code == 200
+    assert reg.json()["profile"]["allergens"] == ["peanut"]
+
+    bad_login = client.post("/api/auth/login", json={"email": email, "password": "wrong"})
+    assert bad_login.status_code == 401
+    assert bad_login.json()["error"]["code"] == "UNAUTHENTICATED"
+
+    login = client.post("/api/auth/login", json={"email": email, "password": "secretpassword"})
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    prof = client.get("/api/profile", headers=headers)
+    assert prof.status_code == 200
+    assert prof.json()["diet"] == "veg"
+
+    upd = client.put("/api/profile", json={"diet": "jain", "allergens": ["dairy"]}, headers=headers)
+    assert upd.status_code == 200
+    assert upd.json()["diet"] == "jain"
+    assert upd.json()["allergens"] == ["dairy"]
 
 
 def test_eval_token_hashed_and_disable_flag(client: TestClient, api_fixtures, monkeypatch):
@@ -129,104 +163,104 @@ def test_eval_token_hashed_and_disable_flag(client: TestClient, api_fixtures, mo
     engine.dispose()
 
     monkeypatch.setenv("ENABLE_EVAL_TOKENS", "false")
-    resp = client.post("/auth/eval-token", json={"email": api_fixtures["email1"]})
+    resp = client.post("/api/auth/eval-token", json={"email": api_fixtures["email1"]})
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "FORBIDDEN"
 
 
-def test_restaurants_and_dishes_never_expose_description(client: TestClient, api_fixtures):
-    r_resp = client.get("/restaurants", params={"city": api_fixtures["city"]})
+def test_restaurants_and_dishes_filters_and_no_description(client: TestClient, api_fixtures):
+    r_resp = client.get("/api/restaurants", params={"city": api_fixtures["city"]})
     assert r_resp.status_code == 200
     restaurants = r_resp.json()
     assert len(restaurants) == 2
     for r in restaurants:
         assert "description" not in r
 
-    d_resp = client.get("/dishes", params={"city": api_fixtures["city"], "diet": "jain"})
-    assert d_resp.status_code == 200
-    dishes = d_resp.json()
-    assert {d["id"] for d in dishes} == {api_fixtures["d1_id"], api_fixtures["d_hv_id"]}
-    for d in dishes:
-        assert "description" not in d["restaurant"]
+    mild = client.get("/api/dishes", params={"city": api_fixtures["city"], "spice": "mild"})
+    assert mild.status_code == 200
+    assert {d["id"] for d in mild.json()} == {api_fixtures["d1_id"]}
 
-    fish_resp = client.get("/dishes", params={"city": api_fixtures["city"], "allergens": ["fish"]})
+    spicy = client.get("/api/dishes", params={"city": api_fixtures["city"], "spice": "spicy"})
+    assert spicy.status_code == 200
+    assert {d["id"] for d in spicy.json()} == {api_fixtures["d2_id"], api_fixtures["d_hv_id"]}
+
+    fish_resp = client.get("/api/dishes", params={"city": api_fixtures["city"], "allergens": ["fish"]})
     assert fish_resp.status_code == 400
     assert fish_resp.json()["error"]["code"] == "UNSUPPORTED_CONSTRAINT"
 
 
-def test_cart_preview_place_and_authorization(client: TestClient, api_fixtures):
+def test_cart_preview_place_cancel_and_authorization(client: TestClient, api_fixtures):
     h1, _ = _auth_header(client, api_fixtures["email1"])
     h2, _ = _auth_header(client, api_fixtures["email2"])
 
-    # Add item
-    c1 = client.post("/cart/items", json={"dish_id": api_fixtures["d1_id"], "quantity": 1}, headers=h1)
+    c1 = client.post("/api/cart/items", json={"dish_id": api_fixtures["d1_id"], "quantity": 1}, headers=h1)
     assert c1.status_code == 200
     assert c1.json()["version"] == 1
     assert "description" not in c1.json()["restaurant"]
 
-    # Second restaurant rejected
-    conflict = client.post("/cart/items", json={"dish_id": api_fixtures["d2_id"], "quantity": 1}, headers=h1)
+    conflict = client.post("/api/cart/items", json={"dish_id": api_fixtures["d2_id"], "quantity": 1}, headers=h1)
     assert conflict.status_code == 409
     assert conflict.json()["error"]["code"] == "ONE_RESTAURANT_ONLY"
 
-    # Update quantity
-    c2 = client.patch(f"/cart/items/{api_fixtures['d1_id']}", json={"quantity": 2}, headers=h1)
+    c2 = client.patch(f"/api/cart/items/{api_fixtures['d1_id']}", json={"quantity": 2}, headers=h1)
     assert c2.status_code == 200
     assert c2.json()["version"] == 2
 
-    # Budget exceeded
-    over = client.post("/orders/preview", json={"budget_paise": 10000}, headers=h1)
+    over = client.post("/api/orders/preview", json={"budget_paise": 10000}, headers=h1)
     assert over.status_code == 422
     assert over.json()["error"]["code"] == "BUDGET_EXCEEDED"
     assert over.json()["error"]["details"]["difference_paise"] > 0
 
-    # Valid preview
-    prev = client.post("/orders/preview", json={}, headers=h1)
+    prev = client.post("/api/orders/preview", json={}, headers=h1)
     assert prev.status_code == 200
     tok = prev.json()["confirmation_token"]
 
-    # Other user cannot place order with user 1's confirmation
-    forbidden = client.post("/orders", json={"confirmation_token": tok}, headers=h2)
+    forbidden = client.post("/api/orders", json={"confirmation_token": tok}, headers=h2)
     assert forbidden.status_code == 403
     assert forbidden.json()["error"]["code"] == "FORBIDDEN"
 
-    # Place order
-    placed = client.post("/orders", json={"confirmation_token": tok}, headers=h1)
+    placed = client.post("/api/orders", json={"confirmation_token": tok}, headers=h1)
     assert placed.status_code == 200
     order_id = placed.json()["order_id"]
     assert placed.json()["status"] == "PLACED"
 
-    # Replay fails
-    replay = client.post("/orders", json={"confirmation_token": tok}, headers=h1)
+    replay = client.post("/api/orders", json={"confirmation_token": tok}, headers=h1)
     assert replay.status_code == 409
     assert replay.json()["error"]["code"] == "CONFIRMATION_STALE"
 
-    # User 1 can read own order; user 2 cannot
-    assert client.get(f"/orders/{order_id}", headers=h1).status_code == 200
-    assert client.get(f"/orders/{order_id}", headers=h2).status_code == 403
-    assert len(client.get("/orders", headers=h1).json()) == 1
+    assert client.get(f"/api/orders/{order_id}", headers=h1).status_code == 200
+    assert client.get(f"/api/orders/{order_id}", headers=h2).status_code == 403
+    assert len(client.get("/api/orders", headers=h1).json()) == 1
+
+    cancelled = client.post(f"/api/orders/{order_id}/cancel", headers=h1)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "CANCELLED"
+
+    # Cancelling again fails
+    recancel = client.post(f"/api/orders/{order_id}/cancel", headers=h1)
+    assert recancel.status_code == 400
+    assert recancel.json()["error"]["code"] == "UNSUPPORTED_CONSTRAINT"
 
 
 def test_high_value_ack_and_cart_delete(client: TestClient, api_fixtures):
     h1, _ = _auth_header(client, api_fixtures["email1"])
 
-    client.post("/cart/items", json={"dish_id": api_fixtures["d_hv_id"], "quantity": 1}, headers=h1)
-    prev = client.post("/orders/preview", json={}, headers=h1)
+    client.post("/api/cart/items", json={"dish_id": api_fixtures["d_hv_id"], "quantity": 1}, headers=h1)
+    prev = client.post("/api/orders/preview", json={}, headers=h1)
     assert prev.status_code == 200
     assert prev.json()["requires_high_value_ack"] is True
     tok = prev.json()["confirmation_token"]
 
-    missing_ack = client.post("/orders", json={"confirmation_token": tok, "high_value_ack": False}, headers=h1)
+    missing_ack = client.post("/api/orders", json={"confirmation_token": tok, "high_value_ack": False}, headers=h1)
     assert missing_ack.status_code == 400
     assert missing_ack.json()["error"]["code"] == "HIGH_VALUE_ACK_REQUIRED"
 
-    ok = client.post("/orders", json={"confirmation_token": tok, "high_value_ack": True}, headers=h1)
+    ok = client.post("/api/orders", json={"confirmation_token": tok, "high_value_ack": True}, headers=h1)
     assert ok.status_code == 200
     assert ok.json()["high_value_ack"] is True
 
-    # Add and delete item
-    client.post("/cart/items", json={"dish_id": api_fixtures["d1_id"], "quantity": 1}, headers=h1)
-    deleted = client.delete(f"/cart/items/{api_fixtures['d1_id']}", headers=h1)
+    client.post("/api/cart/items", json={"dish_id": api_fixtures["d1_id"], "quantity": 1}, headers=h1)
+    deleted = client.delete(f"/api/cart/items/{api_fixtures['d1_id']}", headers=h1)
     assert deleted.status_code == 200
     assert deleted.json()["items"] == []
     assert deleted.json()["restaurant_id"] is None

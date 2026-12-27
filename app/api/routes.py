@@ -4,60 +4,43 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.api.auth import enable_eval_tokens, get_current_user, issue_access_token
 from app.api.schemas import (
     AddCartItemRequest,
+    ChatRequest,
     EvalTokenRequest,
+    LoginRequest,
     PlaceOrderRequest,
     PreviewOrderRequest,
+    ProfileUpdateRequest,
+    RegisterRequest,
     UpdateCartItemRequest,
 )
-from app.db.models import Order, Restaurant, User
+from app.db.models import Restaurant, User
 from app.db.session import get_db
 from app.services import (
     ErrorCode,
     ServiceError,
     add_to_cart,
+    cancel_order,
     filter_dishes,
     get_cart,
+    get_order_for_user,
+    get_profile,
+    list_orders_for_user,
+    login_user,
     place_order,
     preview_order,
+    register_user,
     remove_from_cart,
     safe_restaurant_summary,
     update_cart_item,
+    update_profile,
 )
 
 router = APIRouter()
-
-
-def _serialize_order(order: Order) -> dict:
-    return {
-        "order_id": str(order.id),
-        "restaurant_id": order.restaurant_id,
-        "status": order.status,
-        "bill": {
-            "subtotal_paise": order.subtotal_paise,
-            "tax_paise": order.tax_paise,
-            "delivery_paise": order.delivery_paise,
-            "total_paise": order.total_paise,
-        },
-        "eta_minutes": order.eta_minutes,
-        "high_value_ack": order.high_value_ack,
-        "address_snapshot": order.address_snapshot,
-        "created_at": order.created_at.isoformat() if order.created_at else None,
-        "items": [
-            {
-                "dish_id": item.dish_id,
-                "name": item.name,
-                "unit_price_paise": item.unit_price_paise,
-                "quantity": item.quantity,
-                "allergens": item.allergens_snapshot,
-            }
-            for item in order.items
-        ],
-    }
 
 
 @router.get("/health")
@@ -65,13 +48,47 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@router.post("/auth/register")
+def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict:
+    user = register_user(
+        db,
+        body.email,
+        body.password,
+        diet=body.diet,
+        allergens=body.allergens,
+        city=body.city,
+        budget_paise=body.budget_paise,
+    )
+    raw_token, expires_at = issue_access_token(db, user.id)
+    return {
+        "access_token": raw_token,
+        "token_type": "bearer",
+        "expires_at": expires_at.isoformat(),
+        "user_id": str(user.id),
+        "profile": get_profile(db, user.id),
+    }
+
+
+@router.post("/auth/login")
+def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict:
+    user = login_user(db, body.email, body.password)
+    raw_token, expires_at = issue_access_token(db, user.id)
+    return {
+        "access_token": raw_token,
+        "token_type": "bearer",
+        "expires_at": expires_at.isoformat(),
+        "user_id": str(user.id),
+        "profile": get_profile(db, user.id),
+    }
+
+
 @router.post("/auth/eval-token")
 def create_eval_token(body: EvalTokenRequest, db: Session = Depends(get_db)) -> dict:
     if not enable_eval_tokens():
         raise ServiceError(ErrorCode.FORBIDDEN, "Eval token issuance is disabled")
-    user = db.scalar(select(User).where(User.email == body.email))
+    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
     if user is None:
-        user = User(email=body.email)
+        user = User(email=body.email.strip().lower())
         db.add(user)
         db.flush()
     raw_token, expires_at = issue_access_token(db, user.id)
@@ -81,6 +98,30 @@ def create_eval_token(body: EvalTokenRequest, db: Session = Depends(get_db)) -> 
         "expires_at": expires_at.isoformat(),
         "user_id": str(user.id),
     }
+
+
+@router.get("/profile")
+def read_profile(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_profile(db, user.id)
+
+
+@router.put("/profile")
+def edit_profile(
+    body: ProfileUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return update_profile(
+        db,
+        user.id,
+        diet=body.diet,
+        allergens=body.allergens,
+        city=body.city,
+        budget_paise=body.budget_paise,
+    )
 
 
 @router.get("/restaurants")
@@ -107,6 +148,9 @@ def list_dishes(
     city: Optional[str] = Query(default=None),
     diet: str = Query(default="any"),
     allergens: Optional[list[str]] = Query(default=None),
+    spice: Optional[str] = Query(default=None),
+    max_price_paise: Optional[int] = Query(default=None, gt=0),
+    search: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     return filter_dishes(
@@ -115,6 +159,9 @@ def list_dishes(
         city=city,
         diet=diet,
         allergens=allergens,
+        spice=spice,
+        max_price_paise=max_price_paise,
+        search=search,
     )
 
 
@@ -190,13 +237,7 @@ def list_orders(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    orders = db.scalars(
-        select(Order)
-        .options(selectinload(Order.items))
-        .where(Order.user_id == user.id)
-        .order_by(Order.created_at.desc())
-    )
-    return [_serialize_order(o) for o in orders]
+    return list_orders_for_user(db, user.id)
 
 
 @router.get("/orders/{order_id}")
@@ -205,13 +246,33 @@ def get_order(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    order = db.scalar(
-        select(Order)
-        .options(selectinload(Order.items))
-        .where(Order.id == order_id)
+    return get_order_for_user(db, user.id, order_id)
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_user_order(
+    order_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return cancel_order(db, user.id, order_id)
+
+
+@router.post("/chat")
+def chat_with_genie(
+    body: ChatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.agent.graph import run_genie
+
+    return run_genie(
+        db=db,
+        user=user,
+        message=body.message,
+        pending_confirmation_token=body.pending_confirmation_token,
+        high_value_ack=body.high_value_ack,
+        budget_paise=body.budget_paise,
+        last_restaurant_id=body.last_restaurant_id,
+        last_dish_id=body.last_dish_id,
     )
-    if order is None:
-        raise ServiceError(ErrorCode.NOT_FOUND, f"Order {order_id} not found")
-    if order.user_id != user.id:
-        raise ServiceError(ErrorCode.FORBIDDEN, "Order does not belong to this user")
-    return _serialize_order(order)

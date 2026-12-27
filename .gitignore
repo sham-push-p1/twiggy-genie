@@ -1,5 +1,14 @@
 data/
 *.json
 *.csv
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
 .env
 .venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/.next/
+frontend/out/

@@ -8,6 +8,27 @@ class EvalTokenRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=320)
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=6, max_length=128)
+    diet: str = Field(default="any")
+    allergens: list[str] = Field(default_factory=list)
+    city: Optional[str] = Field(default=None, max_length=64)
+    budget_paise: Optional[int] = Field(default=None, gt=0)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ProfileUpdateRequest(BaseModel):
+    diet: Optional[str] = None
+    allergens: Optional[list[str]] = None
+    city: Optional[str] = Field(default=None, max_length=64)
+    budget_paise: Optional[int] = Field(default=None, gt=0)
+
+
 class AddCartItemRequest(BaseModel):
     dish_id: str = Field(..., min_length=1, max_length=16)
     quantity: int = Field(default=1, gt=0)
@@ -27,3 +48,12 @@ class PlaceOrderRequest(BaseModel):
     confirmation_token: Optional[str] = None
     high_value_ack: bool = False
     budget_paise: Optional[int] = Field(default=None, gt=0)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    pending_confirmation_token: Optional[str] = None
+    high_value_ack: bool = False
+    budget_paise: Optional[int] = Field(default=None, gt=0)
+    last_restaurant_id: Optional[str] = None
+    last_dish_id: Optional[str] = None

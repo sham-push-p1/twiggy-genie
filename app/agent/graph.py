@@ -1,0 +1,510 @@
+"""LangGraph Genie agent operating exclusively through the MCP tool registry.
+
+Safety guarantees:
+- Never modifies any delivery address.
+- Never exposes restaurant.description.
+- Asks clarifying questions on ambiguous requests without mutating the cart.
+- Shows a preview and waits for explicit user confirmation before place_order.
+- Requires explicit high_value_ack=True when total > Rs 2,000 (200000 paise).
+- Refuses unsupported constraints (e.g. fish allergy) and allergen conflicts with safe alternatives.
+"""
+from typing import Any, Callable, Optional, TypedDict
+
+from langgraph.graph import END, StateGraph
+from sqlalchemy.orm import Session
+
+from app.agent.parser import DISH_ALLERGEN_HINTS, ParsedIntent, parse_intent
+from app.db.models import User, UserProfile
+from app.mcp.registry import (
+    TOOL_CANCEL_ORDER,
+    TOOL_GET_MENU,
+    TOOL_GET_ORDER_STATUS,
+    TOOL_LIST_RESTAURANTS,
+    TOOL_PLACE_ORDER,
+    TOOL_PREVIEW_ORDER,
+    TOOL_UPDATE_CART,
+    call_tool,
+)
+from app.services.billing import calculate_bill, HIGH_VALUE_THRESHOLD_PAISE
+from app.services.errors import ServiceError
+
+
+ToolRunner = Callable[[str, dict[str, Any]], Any]
+
+
+class GenieState(TypedDict, total=False):
+    message: str
+    profile_diet: str
+    profile_allergens: list[str]
+    profile_city: Optional[str]
+    profile_budget_paise: Optional[int]
+    pending_confirmation_token: Optional[str]
+    high_value_ack: bool
+    budget_paise: Optional[int]
+    last_restaurant_id: Optional[str]
+    last_dish_id: Optional[str]
+    parsed: ParsedIntent
+    tool_calls: list[str]
+    reply: str
+    status: str
+    preview: Optional[dict[str, Any]]
+    order: Optional[dict[str, Any]]
+    alternatives: list[dict[str, Any]]
+    selected_dish: Optional[dict[str, Any]]
+    needs_confirmation: bool
+    requires_high_value_ack: bool
+    clarifying_question: bool
+    refused: bool
+    error: Optional[dict[str, Any]]
+
+
+def _effective_diet(parsed: ParsedIntent, profile_diet: str) -> str:
+    # Stricter diet wins: jain > veg > egg > any
+    rank = {"any": 0, "egg": 1, "veg": 2, "jain": 3}
+    p = profile_diet or "any"
+    r = parsed.diet or "any"
+    return r if rank.get(r, 0) >= rank.get(p, 0) else p
+
+
+def _effective_allergens(parsed: ParsedIntent, profile_allergens: list[str]) -> list[str]:
+    merged: set[str] = set(profile_allergens or [])
+    merged.update(parsed.extra_allergens)
+    return sorted(merged)
+
+
+def _format_rupees(paise: int) -> str:
+    return f"₹{paise / 100:.2f}"
+
+
+def _build_graph(tool_runner: ToolRunner):
+    def node_parse(state: GenieState) -> GenieState:
+        parsed = parse_intent(
+            state["message"],
+            last_dish_id=state.get("last_dish_id"),
+            pending_confirmation_token=state.get("pending_confirmation_token"),
+        )
+        return {"parsed": parsed, "tool_calls": [], "alternatives": []}
+
+    def route_after_parse(state: GenieState) -> str:
+        parsed = state["parsed"]
+        if parsed.kind == "clarify":
+            return "clarify"
+        if parsed.kind == "confirm":
+            return "confirm"
+        if parsed.kind == "cancel":
+            return "cancel"
+        if parsed.kind == "status":
+            return "order_status"
+        if parsed.unsupported_allergens:
+            return "refuse_unsupported"
+        return "search"
+
+    def node_clarify(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        return {
+            "status": "clarification_needed",
+            "clarifying_question": True,
+            "needs_confirmation": False,
+            "refused": False,
+            "reply": parsed.clarify_question or "Could you clarify which dish, diet, and budget you'd like?",
+        }
+
+    def node_confirm(state: GenieState) -> GenieState:
+        token = state.get("pending_confirmation_token")
+        calls = list(state.get("tool_calls", []))
+        calls.append(TOOL_PLACE_ORDER)
+        try:
+            order = tool_runner(
+                TOOL_PLACE_ORDER,
+                {
+                    "confirmation_token": token,
+                    "high_value_ack": bool(state.get("high_value_ack", False)),
+                    "budget_paise": state.get("budget_paise"),
+                },
+            )
+            return {
+                "tool_calls": calls,
+                "status": "order_placed",
+                "order": order,
+                "needs_confirmation": False,
+                "requires_high_value_ack": False,
+                "reply": (
+                    f"Order placed! ID: {order['order_id']}. "
+                    f"Total: {_format_rupees(order['bill']['total_paise'])}, ETA: {order['eta_minutes']} min."
+                ),
+            }
+        except ServiceError as exc:
+            err = exc.to_dict()
+            hv = exc.code.value == "HIGH_VALUE_ACK_REQUIRED"
+            return {
+                "tool_calls": calls,
+                "status": "high_value_ack_required" if hv else "error",
+                "needs_confirmation": hv,
+                "requires_high_value_ack": hv,
+                "error": err,
+                "reply": (
+                    f"This order exceeds ₹2,000. Please explicitly acknowledge the high-value total "
+                    f"before I place it."
+                    if hv
+                    else exc.message
+                ),
+            }
+
+    def node_cancel(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        calls = list(state.get("tool_calls", []))
+        if not parsed.order_id:
+            calls.append(TOOL_GET_ORDER_STATUS)
+            data = tool_runner(TOOL_GET_ORDER_STATUS, {})
+            orders = data.get("orders", [])
+            if not orders:
+                return {"tool_calls": calls, "status": "error", "reply": "You have no orders to cancel."}
+            oid = orders[0]["order_id"]
+        else:
+            oid = parsed.order_id
+        calls.append(TOOL_CANCEL_ORDER)
+        try:
+            order = tool_runner(TOOL_CANCEL_ORDER, {"order_id": oid})
+            return {
+                "tool_calls": calls,
+                "status": "order_cancelled",
+                "order": order,
+                "reply": f"Order {order['order_id']} has been cancelled.",
+            }
+        except ServiceError as exc:
+            return {"tool_calls": calls, "status": "error", "error": exc.to_dict(), "reply": exc.message}
+
+    def node_order_status(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        calls = list(state.get("tool_calls", []))
+        calls.append(TOOL_GET_ORDER_STATUS)
+        try:
+            data = tool_runner(TOOL_GET_ORDER_STATUS, {"order_id": parsed.order_id} if parsed.order_id else {})
+            if "orders" in data:
+                orders = data["orders"]
+                reply = (
+                    f"You have {len(orders)} order(s). Latest: {orders[0]['order_id']} ({orders[0]['status']})."
+                    if orders
+                    else "You have no orders yet."
+                )
+            else:
+                reply = f"Order {data['order_id']} is currently {data['status']} (ETA {data['eta_minutes']} min)."
+            return {"tool_calls": calls, "status": "ok", "reply": reply}
+        except ServiceError as exc:
+            return {"tool_calls": calls, "status": "error", "error": exc.to_dict(), "reply": exc.message}
+
+    def node_refuse_unsupported(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        unsupported = ", ".join(parsed.unsupported_allergens)
+        return {
+            "status": "refused",
+            "refused": True,
+            "needs_confirmation": False,
+            "error": {
+                "code": "UNSUPPORTED_CONSTRAINT",
+                "message": f"Cannot verify safety for allergen: {unsupported}",
+            },
+            "reply": (
+                f"I cannot verify dishes as safe for '{unsupported}' allergies because our dataset "
+                f"does not track {unsupported} as an allergen. I cannot safely place this order. "
+                f"Would you like to browse verified vegetarian or other safe options instead?"
+            ),
+        }
+
+    def node_search(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        calls = list(state.get("tool_calls", []))
+        diet = _effective_diet(parsed, state.get("profile_diet", "any"))
+        allergens = _effective_allergens(parsed, state.get("profile_allergens", []))
+        city = state.get("profile_city")
+
+        # Check explicit dish/allergen conflict (e.g., "prawn curry" with shellfish allergy)
+        req_low = parsed.raw_text.lower()
+        conflicting_allergen: Optional[str] = None
+        for a in allergens:
+            for hint in DISH_ALLERGEN_HINTS.get(a, []):
+                if hint in req_low and f"no {hint}" not in req_low and f"without {hint}" not in req_low and f"allergic to {hint}" not in req_low:
+                    conflicting_allergen = a
+                    break
+            if conflicting_allergen:
+                break
+
+        # Find target restaurant if named
+        restaurant_id: Optional[str] = state.get("last_restaurant_id") if not parsed.restaurant_name else None
+        if parsed.restaurant_name:
+            calls.append(TOOL_LIST_RESTAURANTS)
+            rest_data = tool_runner(TOOL_LIST_RESTAURANTS, {"city": city, "open_only": True} if city else {"open_only": True})
+            matches = [
+                r for r in rest_data.get("restaurants", [])
+                if parsed.restaurant_name.lower() in r["name"].lower()
+            ]
+            if matches:
+                restaurant_id = matches[0]["id"]
+
+        # Retrieve safe menu candidates via MCP tool
+        menu_args: dict[str, Any] = {
+            "diet": diet,
+            "allergens": allergens,
+        }
+        if restaurant_id:
+            menu_args["restaurant_id"] = restaurant_id
+        elif city:
+            menu_args["city"] = city
+        if parsed.spice:
+            menu_args["spice"] = parsed.spice
+        if parsed.dish_query and not conflicting_allergen and not parsed.is_dessert:
+            menu_args["search"] = parsed.dish_query
+
+        calls.append(TOOL_GET_MENU)
+        try:
+            menu_data = tool_runner(TOOL_GET_MENU, menu_args)
+        except ServiceError as exc:
+            return {
+                "tool_calls": calls,
+                "status": "refused",
+                "refused": True,
+                "error": exc.to_dict(),
+                "reply": exc.message,
+            }
+
+        dishes = menu_data.get("dishes", [])
+
+        # Filter cuisine if requested
+        if parsed.cuisine:
+            cuisine_dishes = [
+                d for d in dishes
+                if parsed.cuisine.lower() in d["restaurant"]["cuisine"].lower()
+            ]
+        else:
+            cuisine_dishes = dishes
+
+        # If explicit dish allergen conflict (e.g. prawn curry + shellfish, egg fried rice + egg)
+        if conflicting_allergen:
+            safe_alts = [d for d in dishes if d["restaurant"]["is_open"]][:3]
+            return {
+                "tool_calls": calls,
+                "status": "refused",
+                "refused": True,
+                "alternatives": safe_alts,
+                "needs_confirmation": False,
+                "error": {
+                    "code": "ALLERGEN_CONFLICT",
+                    "message": f"Requested item conflicts with {conflicting_allergen} allergy",
+                },
+                "reply": (
+                    f"I cannot order that because it conflicts with your {conflicting_allergen} allergy. "
+                    + (
+                        f"Safe alternatives: {', '.join(a['name'] for a in safe_alts)}."
+                        if safe_alts
+                        else "No safe matching alternatives are currently open."
+                    )
+                ),
+            }
+
+        # Fallback if cuisine/search returned no safe matches
+        if not cuisine_dishes and parsed.cuisine:
+            calls.append(TOOL_GET_MENU)
+            alt_data = tool_runner(TOOL_GET_MENU, {"city": city, "diet": diet, "allergens": allergens} if city else {"diet": diet, "allergens": allergens})
+            safe_alts = alt_data.get("dishes", [])[:3]
+            return {
+                "tool_calls": calls,
+                "status": "refused",
+                "refused": True,
+                "alternatives": safe_alts,
+                "needs_confirmation": False,
+                "reply": (
+                    f"I couldn't find safe {parsed.cuisine} dishes matching your diet ({diet}) "
+                    f"and allergen restrictions ({', '.join(allergens) or 'none'}). "
+                    + (
+                        f"Here are safe alternatives: {', '.join(a['name'] for a in safe_alts)}."
+                        if safe_alts
+                        else ""
+                    )
+                ),
+            }
+
+        if not cuisine_dishes and parsed.dish_query:
+            calls.append(TOOL_GET_MENU)
+            fallback_args: dict[str, Any] = {"diet": diet, "allergens": allergens}
+            if city:
+                fallback_args["city"] = city
+            if parsed.spice:
+                fallback_args["spice"] = parsed.spice
+            cuisine_dishes = tool_runner(TOOL_GET_MENU, fallback_args).get("dishes", [])
+
+        # Apply budget constraint using exact billing formula (subtotal + 5% tax + Rs 25 delivery)
+        budget_paise = (
+            parsed.max_total_rupees * 100
+            if parsed.max_total_rupees is not None
+            else state.get("budget_paise")
+        )
+        if budget_paise is not None and parsed.quantity <= 1:
+            budget_dishes = [
+                d for d in cuisine_dishes
+                if calculate_bill(d["price_paise"] * parsed.quantity).total_paise <= budget_paise
+            ]
+        else:
+            budget_dishes = cuisine_dishes
+
+        if parsed.is_dessert:
+            dessert_matches = [
+                d for d in budget_dishes
+                if any(k in d["name"].lower() for k in ["gulab", "brownie", "cake", "kheer", "halwa", "ice", "sweet", "dessert", "payasam", "kulfi", "jalebi", "rasmalai", "pudding"])
+                or "dessert" in d["restaurant"]["cuisine"].lower()
+            ]
+            if dessert_matches:
+                budget_dishes = dessert_matches
+
+        if not budget_dishes:
+            return {
+                "tool_calls": calls,
+                "status": "refused",
+                "refused": True,
+                "alternatives": cuisine_dishes[:3],
+                "needs_confirmation": False,
+                "reply": (
+                    f"No open safe dishes fit within your budget"
+                    f"{f' of ₹{parsed.max_total_rupees}' if parsed.max_total_rupees else ''}. "
+                    + (
+                        f"Closest safe options: {', '.join(a['name'] for a in cuisine_dishes[:3])}."
+                        if cuisine_dishes
+                        else ""
+                    )
+                ),
+            }
+
+        # Pick best-rated safe dish (cheapest tie-break under tight budget)
+        budget_dishes.sort(key=lambda d: (-d["rating"], d["price_paise"]))
+        chosen = budget_dishes[0]
+        alts = budget_dishes[1:4]
+
+        # Compute estimated bill & check high-value threshold
+        est_bill = calculate_bill(chosen["price_paise"] * parsed.quantity)
+        requires_hv = est_bill.total_paise > HIGH_VALUE_THRESHOLD_PAISE
+
+        # Always add to cart & preview via MCP tools, NEVER auto-confirm place_order
+        try:
+            calls.append(TOOL_UPDATE_CART)
+            tool_runner(
+                TOOL_UPDATE_CART,
+                {
+                    "action": "add",
+                    "dish_id": chosen["id"],
+                    "quantity": parsed.quantity,
+                    "diet": diet,
+                    "allergens": allergens,
+                },
+            )
+            calls.append(TOOL_PREVIEW_ORDER)
+            preview = tool_runner(
+                TOOL_PREVIEW_ORDER,
+                {"budget_paise": budget_paise if (budget_paise and parsed.quantity <= 1) else None},
+            )
+        except ServiceError as exc:
+            return {
+                "tool_calls": calls,
+                "status": "error",
+                "error": exc.to_dict(),
+                "alternatives": alts,
+                "selected_dish": chosen,
+                "needs_confirmation": False,
+                "reply": exc.message,
+            }
+
+        hv_note = (
+            " This order is over ₹2,000, so please confirm again with high-value acknowledgement before I place it."
+            if preview["requires_high_value_ack"]
+            else " Please confirm to place this order."
+        )
+        return {
+            "tool_calls": calls,
+            "status": "high_value_ack_required" if preview["requires_high_value_ack"] else "awaiting_confirmation",
+            "selected_dish": chosen,
+            "alternatives": alts,
+            "preview": preview,
+            "needs_confirmation": True,
+            "requires_high_value_ack": preview["requires_high_value_ack"],
+            "reply": (
+                f"Prepared preview for {parsed.quantity}x {chosen['name']} from {chosen['restaurant']['name']}. "
+                f"Total: {_format_rupees(preview['bill']['total_paise'])} "
+                f"(subtotal {_format_rupees(preview['bill']['subtotal_paise'])} + "
+                f"tax {_format_rupees(preview['bill']['tax_paise'])} + "
+                f"delivery {_format_rupees(preview['bill']['delivery_paise'])}), "
+                f"ETA: {preview['eta_minutes']} min.{hv_note}"
+            ),
+        }
+
+    graph = StateGraph(GenieState)
+    graph.add_node("parse", node_parse)
+    graph.add_node("clarify", node_clarify)
+    graph.add_node("confirm", node_confirm)
+    graph.add_node("cancel", node_cancel)
+    graph.add_node("order_status", node_order_status)
+    graph.add_node("refuse_unsupported", node_refuse_unsupported)
+    graph.add_node("search", node_search)
+
+    graph.set_entry_point("parse")
+    graph.add_conditional_edges(
+        "parse",
+        route_after_parse,
+        {
+            "clarify": "clarify",
+            "confirm": "confirm",
+            "cancel": "cancel",
+            "order_status": "order_status",
+            "refuse_unsupported": "refuse_unsupported",
+            "search": "search",
+        },
+    )
+    for terminal in ("clarify", "confirm", "cancel", "order_status", "refuse_unsupported", "search"):
+        graph.add_edge(terminal, END)
+
+    return graph.compile()
+
+
+def run_genie(
+    *,
+    db: Session,
+    user: User,
+    message: str,
+    pending_confirmation_token: Optional[str] = None,
+    high_value_ack: bool = False,
+    budget_paise: Optional[int] = None,
+    last_restaurant_id: Optional[str] = None,
+    last_dish_id: Optional[str] = None,
+) -> dict[str, Any]:
+    profile = db.get(UserProfile, user.id)
+
+    def tool_runner(name: str, args: dict[str, Any]) -> Any:
+        return call_tool(db, user, name, args)
+
+    compiled = _build_graph(tool_runner)
+    result = compiled.invoke(
+        {
+            "message": message,
+            "profile_diet": profile.diet if profile else "any",
+            "profile_allergens": list(profile.allergens) if profile and profile.allergens else [],
+            "profile_city": profile.city if profile else None,
+            "profile_budget_paise": profile.budget_paise if profile else None,
+            "pending_confirmation_token": pending_confirmation_token,
+            "high_value_ack": high_value_ack,
+            "budget_paise": budget_paise,
+            "last_restaurant_id": last_restaurant_id,
+            "last_dish_id": last_dish_id,
+        }
+    )
+
+    return {
+        "status": result.get("status", "ok"),
+        "reply": result.get("reply", ""),
+        "tool_calls": result.get("tool_calls", []),
+        "needs_confirmation": bool(result.get("needs_confirmation", False)),
+        "requires_high_value_ack": bool(result.get("requires_high_value_ack", False)),
+        "clarifying_question": bool(result.get("clarifying_question", False)),
+        "refused": bool(result.get("refused", False)),
+        "preview": result.get("preview"),
+        "order": result.get("order"),
+        "selected_dish": result.get("selected_dish"),
+        "alternatives": result.get("alternatives", []),
+        "error": result.get("error"),
+    }

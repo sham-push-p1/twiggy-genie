@@ -72,6 +72,10 @@ export interface EvalRunResponse {
   passed: number;
   failed: number;
   pass_rate_percent: number;
+  constraint_violations?: number;
+  avg_tool_calls?: number;
+  avg_latency_ms?: number;
+  total_cost_usd?: number;
   results: EvalIntentRow[];
 }
 
@@ -220,7 +224,7 @@ export const api = {
       body: JSON.stringify({ email }),
     }),
   getProfile: (token: string) => request<UserProfile>("/profile", {}, token),
-  updateProfile: (token: string, body: Partial<{ diet: string; allergens: string[]; city: string }>) =>
+  updateProfile: (token: string, body: Partial<{ diet: string; allergens: string[]; city: string; budget_paise: number }>) =>
     request<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(body) }, token),
   listRestaurants: (params: { city?: string; open_only?: boolean }) => {
     const qs = new URLSearchParams();
@@ -267,6 +271,8 @@ export const api = {
   listOrders: (token: string) => request<OrderView[]>("/orders", {}, token),
   cancelOrder: (token: string, order_id: string) =>
     request<OrderView>(`/orders/${order_id}/cancel`, { method: "POST" }, token),
+  advanceOrder: (token: string, order_id: string) =>
+    request<OrderView>(`/orders/${order_id}/advance`, { method: "POST" }, token),
   chat: (
     token: string,
     body: { message: string; pending_confirmation_token?: string | null; high_value_ack?: boolean }

@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional, TypedDict
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
+from app.agent.gemini import polish_reply_with_gemini
 from app.agent.language import detect_language, localize_reply
 from app.agent.parser import DISH_ALLERGEN_HINTS, ParsedIntent, parse_intent
 from app.db.models import User, UserProfile
@@ -871,6 +872,16 @@ def run_genie(
                     "alt": alts[0]["name"] if alts else "",
                 },
             )
+
+    # Optional server-side Gemini polish (only when AI_PROVIDER=gemini and GEMINI_API_KEY is set)
+    polished = polish_reply_with_gemini(
+        user_message=message,
+        draft_reply=reply_text,
+        detected_language=detected_lang,
+        status=result.get("status", "ok"),
+    )
+    if polished:
+        reply_text = polished
 
     # Always attach real backend safety validation trace
     eff_diet = _effective_diet(parsed_obj, profile_diet) if parsed_obj else profile_diet

@@ -4,8 +4,11 @@ Single process serving REST (/api) and MCP (/mcp) over app/services/.
 """
 import os
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+load_dotenv()
 
 from app.api.errors import register_exception_handlers
 from app.api.routes import router as api_router

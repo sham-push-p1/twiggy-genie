@@ -9,7 +9,7 @@ Security invariants:
 import os
 from typing import Optional
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 def gemini_enabled() -> bool:
@@ -52,7 +52,7 @@ def polish_reply_with_gemini(
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)))
+        client = genai.Client(api_key=api_key)
         response = client.models.generate_content(
             model=model,
             contents=user_prompt,

@@ -95,6 +95,7 @@ export default function HomePage() {
   const [tab, setTab] = useState<AppTab>("discover");
   const [detailRestaurant, setDetailRestaurant] = useState<Restaurant | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
 
   // Rotating hero photo index
   const [heroIdx, setHeroIdx] = useState(0);
@@ -1758,6 +1759,111 @@ export default function HomePage() {
             );
           })}
         </nav>
+
+        {/* Floating Bottom-Right Genie Chat Launcher & Panel */}
+        {tab !== "chat" && (
+          <>
+            <AnimatePresence>
+              {chatDrawerOpen && (
+                <motion.div
+                  initial={reduced ? false : { opacity: 0, y: 16, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reduced ? undefined : { opacity: 0, y: 16, scale: 0.97 }}
+                  transition={{ duration: 0.18 }}
+                  className={`fixed bottom-20 right-4 z-40 flex h-[600px] max-h-[82vh] w-[calc(100vw-2rem)] max-w-[420px] flex-col overflow-hidden rounded-2xl border shadow-2xl md:bottom-24 md:right-6 ${card}`}
+                  role="dialog"
+                  aria-label="Genie AI floating chat"
+                >
+                  <div className="flex items-center justify-between border-b border-border-subtle bg-elevated px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4" style={{ color: "var(--accent)" }} />
+                      <div>
+                        <div className="text-sm font-semibold leading-tight">Genie AI</div>
+                        <div className="text-[10px] text-text-secondary">
+                          {(profile?.diet || "nonveg").toUpperCase()} · {profile?.city || "Bengaluru"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setChatDrawerOpen(false); setTab("chat"); }}
+                        className="rounded-lg px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-raised hover:text-text-primary"
+                      >
+                        Expand
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatDrawerOpen(false)}
+                        aria-label="Minimize Genie chat"
+                        className="tg-icon-btn p-1.5"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-sm">
+                    {messages.map((m, idx) => (
+                      <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                        <div
+                          className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                            m.role === "user"
+                              ? "tg-btn-primary"
+                              : "bg-elevated text-text-primary border border-border-subtle"
+                          }`}
+                        >
+                          <p>{m.text}</p>
+                          {m.meta?.preview && pendingToken === m.meta.preview.confirmation_token && (
+                            <button
+                              type="button"
+                              onClick={() => { setPreview(m.meta!.preview!); setHighValueAck(false); }}
+                              className="mt-2 w-full rounded-lg bg-status-ok py-1.5 text-[11px] font-semibold text-base"
+                            >
+                              Review & Confirm ({formatRupees(m.meta.preview.bill.total_paise)})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {chatTyping && (
+                      <div className="text-[11px] text-text-secondary">Genie is checking guardrails…</div>
+                    )}
+                  </div>
+                  <form
+                    onSubmit={(e) => { e.preventDefault(); sendChatText(chatInput.trim()); }}
+                    className="flex gap-2 border-t border-border-subtle p-2.5"
+                  >
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Ask Genie…"
+                      className={`flex-1 rounded-lg border px-3 py-2 text-xs outline-none ${inputCls}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={chatTyping}
+                      aria-label="Send message"
+                      className="tg-btn-primary px-3 py-2"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              onClick={() => setChatDrawerOpen((o) => !o)}
+              aria-label={chatDrawerOpen ? "Close Genie AI chat" : "Open Genie AI chat"}
+              className="tg-btn-primary fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full px-4 py-3 text-sm font-semibold shadow-xl md:bottom-6 md:right-6"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>{chatDrawerOpen ? "Close Genie" : "Ask Genie"}</span>
+            </button>
+          </>
+        )}
 
         {/* Slide-Over Cart Drawer */}
         <CartDrawer

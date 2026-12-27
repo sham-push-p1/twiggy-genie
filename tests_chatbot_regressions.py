@@ -61,12 +61,12 @@ def test_sweet_request_and_cart_conflict_friendly_response():
             assert "view_cart" in vc["tool_calls"]
             assert r1["selected_dish"]["name"] in vc["reply"]
 
-            # Sweet request either previews a dessert OR explains the restaurant conflict cleanly
+            # Browsing for sweets must leave the existing cart untouched.
             r2 = run_genie(db=session, user=user, message="I need to eat something sweet.")
-            assert r2["status"] in ("awaiting_confirmation", "cart_conflict", "refused")
-            if r2["status"] == "cart_conflict":
-                assert "would you like to keep your current cart" in r2["reply"].lower()
-                assert len(r2["alternatives"]) > 0
+            assert r2["status"] in ("suggestions", "refused")
+            assert r2["tool_calls"] == ["get_menu"]
+            assert not r2["preview"]
+            assert run_genie(db=session, user=user, message="show my cart", use_llm=False)["reply"] == vc["reply"]
         finally:
             session.rollback()
             session.execute(delete(Order).where(Order.user_id == user.id))
@@ -121,6 +121,9 @@ def test_specific_dishes_and_constraints():
 
     intent = parse_intent("recommend not spicy paneer butter masala within 30 minutes")
     assert parse_intent("order sushi").kind == "clarify"
+    for text in ["what is currently in my cart", "what's in my cart?", "show me my cart",
+                 "what items are in my cart", "cart total", "what do I have in my cart?"]:
+        assert parse_intent(text).kind == "view_cart"
     assert parse_intent("do not clear my cart").kind == "clarify"
     assert parse_intent("what should I eat?").browsing
     assert intent.browsing and intent.dish_query == "paneer butter masala"
@@ -130,6 +133,37 @@ def test_specific_dishes_and_constraints():
     assert parse_intent("swap for less spicy").spice == "mild"
     assert parse_intent("yes, but change it", pending_confirmation_token="pending").kind == "clarify"
     assert parse_intent("yes please", pending_confirmation_token="pending").kind == "confirm"
+
+
+def test_chennai_jain_sweets_typo_and_no_matches():
+    engine = create_engine(TEST_DB_URL)
+    with Session(engine) as session:
+        user = User(email=f"sweets-{uuid.uuid4().hex}@example.com")
+        session.add(user)
+        session.flush()
+        session.add(UserProfile(user_id=user.id, diet="jain", allergens=[], city="Chennai"))
+        session.flush()
+        def chat(text):
+            return run_genie(db=session, user=user, message=text, use_llm=False)
+
+        assert "empty" in chat("what is currently in my cart")["reply"]
+        preview = chat("order millet khichdi")
+        assert preview["preview"]
+        before = chat("view cart")["reply"]
+        assert "Millet Khichdi" in before and "Total" in before
+        spicy = chat("something spicy")
+        assert spicy["status"] == "suggestions"
+        assert spicy["tool_calls"] == ["get_menu"]
+        assert all(d["jain_friendly"] and d["spice_level"] >= 3 for d in spicy["alternatives"])
+        for text in ["i need something weet", "something sweet", "show me desserts", "order a sweet"]:
+            result = run_genie(db=session, user=user, message=text, use_llm=False)
+            assert "Jain-friendly desserts in Chennai" in result["reply"]
+            assert result["tool_calls"] == ["get_menu"]
+            assert not result["preview"] and not result["order"]
+        cart = chat("what is currently in my cart")
+        assert cart["reply"] == before
+        assert cart["tool_calls"] == ["view_cart"]
+    engine.dispose()
 
 
 def test_recommendations_and_unavailable_dishes_leave_cart_unchanged():

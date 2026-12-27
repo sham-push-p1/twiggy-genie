@@ -90,6 +90,19 @@ def test_weather_failure_never_guesses_weather():
     assert len(res["dishes"]) > 0
 
 
+def test_chennai_jain_dinner_uses_four_different_menu_photos():
+    with patch("app.services.recommendations.fetch_city_weather", return_value=None):
+        with _session_factory()() as db:
+            result = get_contextual_suggestions(
+                db, city="Chennai", diet="jain", max_price_paise=50000, limit=4,
+                now=datetime(2026, 12, 27, 20, 0, tzinfo=IST),
+            )
+    picks = result["dishes"]
+    assert len(picks) == 4
+    assert len({d["name"].split(" (")[0] for d in picks}) == 4
+    assert all(d["jain_friendly"] and d["price_paise"] <= 50000 for d in picks)
+
+
 def test_contextual_recommendations_endpoint():
     fake_ok = _FakeResp(
         200,

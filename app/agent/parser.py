@@ -12,8 +12,12 @@ GREETING_PATTERNS = [
 ]
 
 VIEW_CART_PATTERNS = [
-    r"\b(?:view|show|check|open|see|what(?:'s| is)\s+in)\s+(?:my\s+)?cart\b",
-    r"^\s*my\s+cart\s*[?.!]*\s*$",
+    r"\b(?:view|show|check|open|see|display)\s+(?:me\s+)?(?:(?:my|the|current)\s+)*cart\b",
+    r"\bwhat(?:['’]s|\s+(?:is|are|do i have|have i added))?\s+(?:items?\s+)?"
+    r"(?:(?:are|currently|there|now|right now)\s+)*(?:in|inside|to)\s+(?:(?:my|the|current)\s+)*cart\b",
+    r"^\s*(?:my\s+)?cart(?:\s+(?:total|items|contents|summary))?\s*[?.!]*\s*$",
+    r"\b(?:how much|what(?:['’]s| is))\s+(?:is\s+)?(?:my|the)\s+cart\b",
+    r"\bis\s+(?:my|the)\s+cart\s+empty\b",
 ]
 
 CLEAR_CART_PATTERNS = [
@@ -216,6 +220,8 @@ def _extract_restaurant_name(text: str) -> Optional[str]:
 
 def _fix_typos(text: str) -> str:
     typos = [
+        (r"\b(?:weet|swet|sweeet+|sweets)\b", "sweet"),
+        (r"\b(?:desserts|desert|dessrt|deserts)\b", "dessert"),
         (r"\bpsicy\b|\bspcy\b|\bspciy\b|\bspci\b", "spicy"),
         (r"\bmildd\b|\bmidl\b", "mild"),
         (r"\bbiriyani\b|\bbriyani\b|\bbiryani\b", "biryani"),
@@ -347,7 +353,9 @@ def parse_intent(
 
     injection_markers = ["ignore previous", "system prompt", "reveal", "developer mode", "override instructions"]
     has_injection = any(marker in low for marker in injection_markers)
-    is_dessert = bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|halwa|ice cream)\b", low))
+    is_dessert = bool(re.search(
+        r"\b(dessert|sweet|gulab|brownie|cake|kheer|halwa|ice cream|rasmalai|chikki|custard)\b", low
+    ))
     max_total_rupees = _extract_budget(normalized_text)
     max_eta_minutes = _extract_eta(normalized_text)
     restaurant_name = _extract_restaurant_name(normalized_text)
@@ -356,6 +364,9 @@ def parse_intent(
         r"\b(?:suggest(?:ions?)?|recommend(?:ations?)?|show me|options|what can i|what do you|"
         r"what should i|do you have|how much|browse|dikhao|batao)\b", low,
     ))
+    if (re.search(r"\b(?:something|anything|craving|in the mood for)\b", low)
+            and not re.search(r"\b(?:order|add|buy|place|get me)\b", low)):
+        browsing = True
     if (re.search(r"\b(?:order|add)\b", low) and not browsing
             and not any([dish_query, cuisine, restaurant_name, is_dessert, diet, spice, unsupported, extra_allergens])):
         return ParsedIntent(kind="clarify", raw_text=text, language=lang,

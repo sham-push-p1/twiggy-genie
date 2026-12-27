@@ -151,13 +151,15 @@ def _build_graph(tool_runner: ToolRunner):
                 "status": "ok",
                 "reply": "Your cart is currently empty. Tell me what you'd like to eat!",
             }
-        summary = ", ".join(f"{i['quantity']}x {i['name']}" for i in items)
+        summary = "\n".join(
+            f"{i['quantity']} × {i['name']} — {_format_rupees(i['line_total_paise'])}" for i in items
+        )
         total = _format_rupees(cart_view["bill"]["total_paise"]) if cart_view.get("bill") else "₹0.00"
         rest_name = cart_view["restaurant"]["name"] if cart_view.get("restaurant") else ""
         return {
             "tool_calls": calls,
             "status": "ok",
-            "reply": f"Your cart ({rest_name}) has: {summary}. Total: {total}.",
+            "reply": f"Your cart from {rest_name}\n{summary}\nTotal including tax and delivery: {total}",
         }
 
     def node_clear_cart(state: GenieState) -> GenieState:
@@ -562,7 +564,33 @@ def _build_graph(tool_runner: ToolRunner):
             }
 
         if parsed.is_dessert and not parsed.dish_query:
-            cuisine_dishes = [d for d in cuisine_dishes if "dessert" in d["restaurant"]["cuisine"].lower()]
+            dessert_names = ("gulab jamun", "rasmalai", "brownie", "fruit custard", "chikki",
+                             "kheer", "halwa", "ice cream", "kulfi", "jalebi", "payasam")
+            cuisine_dishes = [
+                d for d in cuisine_dishes
+                if "dessert" in d["restaurant"]["cuisine"].lower()
+                or any(name in d["name"].lower() for name in dessert_names)
+            ]
+            if not cuisine_dishes:
+                location = f" in {city}" if city else ""
+                preference = {"jain": "Jain-friendly ", "veg": "vegetarian ",
+                              "eggetarian": "eggetarian "}.get(diet, "")
+                limit = (parsed.max_total_rupees * 100 if parsed.max_total_rupees is not None
+                         else state.get("budget_paise") or state.get("profile_budget_paise"))
+                options = list(dict.fromkeys(
+                    d["name"].split(" (")[0] for d in sorted(dishes, key=lambda d: -d["rating"])
+                    if limit is None or calculate_bill(d["price_paise"] * parsed.quantity).total_paise <= limit
+                ))[:2]
+                return {
+                    "tool_calls": calls, "status": "refused", "refused": True,
+                    "needs_confirmation": False,
+                    "reply": (
+                        f"I couldn't find any {preference}desserts{location} matching your preferences right now. "
+                        "Your cart is unchanged. "
+                        + (f"If you're open to savoury food, I found {' and '.join(options)}."
+                           if options else "You can try again later.")
+                    ),
+                }
         if not cuisine_dishes:
             request = parsed.dish_query or ("dessert" if parsed.is_dessert else "dish")
             return {
@@ -673,7 +701,9 @@ def _build_graph(tool_runner: ToolRunner):
                 else ""
             )
             if is_one_rest:
-                cur_rid = exc.details.get("cart_restaurant_id", "another restaurant")
+                calls.append("view_cart")
+                current = tool_runner("view_cart", {})
+                cart_name = (current.get("restaurant") or {}).get("name", "another restaurant")
                 return {
                     "tool_calls": calls,
                     "status": "cart_conflict",
@@ -686,15 +716,15 @@ def _build_graph(tool_runner: ToolRunner):
                         _reason(
                             "one_restaurant_only",
                             "Different restaurant in cart",
-                            f"Your cart has items from {cur_rid}. {chosen['name']} is from {chosen['restaurant']['name']}.",
+                            f"Your cart has items from {cart_name}. {chosen['name']} is from {chosen['restaurant']['name']}.",
                             code="ONE_RESTAURANT_ONLY",
                             same_restaurant_alternative=chosen,
                         )
                     ],
                     "reply": (
-                        f"Your cart currently has items from {cur_rid}. "
+                        f"Your cart from {cart_name} is unchanged. "
                         f"I found {chosen['name']} ({_format_rupees(chosen['price_paise'])}) from {chosen['restaurant']['name']}. "
-                        f"Would you like to keep your current cart, or clear it and switch to {chosen['restaurant']['name']}?"
+                        "Each order can only include one restaurant. To switch, say 'clear cart' and then request the new dish."
                     ),
                 }
             reasons: list[dict[str, Any]] = []

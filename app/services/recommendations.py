@@ -161,7 +161,17 @@ def get_contextual_suggestions(
         scored.append((s, enriched))
 
     scored.sort(key=lambda item: (-item[0], item[1]["price_paise"]))
-    picks = [item[1] for item in scored[: max(1, min(limit, 12))]]
+    # The image lookup uses the base name, shared by all sizes and restaurants.
+    picks = []
+    seen = set()
+    for _, dish in scored:
+        base = dish["name"].partition("(")[0].strip().casefold()
+        if base in seen:
+            continue
+        seen.add(base)
+        picks.append(dish)
+        if len(picks) >= max(1, min(limit, 12)):
+            break
 
     if weather is None:
         reason = f"{tod['label']} in {city} (live weather unavailable; showing time-of-day picks)"

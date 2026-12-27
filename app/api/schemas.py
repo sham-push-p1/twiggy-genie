@@ -16,6 +16,7 @@ class ContractEvalTokenRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
+    address: Optional[str] = Field(default=None, max_length=512)
     email: str = Field(..., min_length=3, max_length=320)
     password: str = Field(..., min_length=6, max_length=128)
     diet: str = Field(default="nonveg")
@@ -30,6 +31,7 @@ class LoginRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
+    address: Optional[str] = Field(default=None, max_length=512)
     diet: Optional[str] = None
     allergens: Optional[list[str]] = None
     city: Optional[str] = Field(default=None, max_length=64)
@@ -64,6 +66,8 @@ class ChatRequest(BaseModel):
     budget_paise: Optional[int] = Field(default=None, gt=0)
     last_restaurant_id: Optional[str] = None
     last_dish_id: Optional[str] = None
+    suggested_ids: list[str] = Field(default_factory=list, max_length=3)
+    previous_eta: Optional[int] = Field(default=None, gt=0)
 
 
 class PlannerPersonSchema(BaseModel):

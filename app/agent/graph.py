@@ -8,11 +8,13 @@ Safety guarantees:
 - Requires explicit high_value_ack=True when total > Rs 2,000 (200000 paise).
 - Refuses unsupported constraints (e.g. fish allergy) and allergen conflicts with safe alternatives.
 """
+import re
 from typing import Any, Callable, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
+from app.agent.context import resolve_choice
 from app.agent.gemini import polish_reply_with_gemini
 from app.agent.language import detect_language, localize_reply
 from app.agent.parser import DISH_ALLERGEN_HINTS, ParsedIntent, parse_intent
@@ -39,6 +41,7 @@ class GenieState(TypedDict, total=False):
     message: str
     profile_diet: str
     profile_allergens: list[str]
+    preferred_id: Optional[str]
     profile_city: Optional[str]
     profile_budget_paise: Optional[int]
     pending_confirmation_token: Optional[str]
@@ -104,6 +107,8 @@ def _build_graph(tool_runner: ToolRunner):
             last_dish_id=state.get("last_dish_id"),
             pending_confirmation_token=state.get("pending_confirmation_token"),
         )
+        if state.get("preferred_id") and state["message"] == "order selected dish":
+            parsed = ParsedIntent(kind="order", raw_text=state["message"])
         return {"parsed": parsed, "tool_calls": [], "alternatives": [], "decision_reasons": []}
 
     def route_after_parse(state: GenieState) -> str:
@@ -271,11 +276,24 @@ def _build_graph(tool_runner: ToolRunner):
                 "reply": f"Sorry, I couldn't find another safe {parsed.spice or ''} dish at that restaurant.",
             }
         candidates.sort(key=lambda d: (-d["rating"], d["price_paise"]))
+        calls.append("view_cart")
+        cart = tool_runner("view_cart", {})
+        old = next((item for item in cart["items"] if item["dish_id"] == old_dish_id), None)
+        if not old:
+            return {"status": "clarification_needed", "clarifying_question": True,
+                    "tool_calls": calls, "reply": "Which item in your current cart should I replace?"}
+        cap = min((b for b in (state.get("budget_paise"), state.get("profile_budget_paise")) if b), default=None)
+        if cap:
+            other = cart["bill"]["subtotal_paise"] - old["line_total_paise"]
+            candidates = [d for d in candidates if calculate_bill(other + d["price_paise"] * old["quantity"]).total_paise <= cap]
+        if not candidates:
+            return {"status": "refused", "refused": True, "tool_calls": calls,
+                    "reply": "No replacement fits the cart budget. Your items are unchanged."}
         chosen = candidates[0]
         calls.append(TOOL_UPDATE_CART)
         tool_runner(TOOL_UPDATE_CART, {"action": "remove", "dish_id": old_dish_id})
         calls.append(TOOL_UPDATE_CART)
-        tool_runner(TOOL_UPDATE_CART, {"action": "add", "dish_id": chosen["id"], "quantity": 1, "diet": diet, "allergens": allergens})
+        tool_runner(TOOL_UPDATE_CART, {"action": "add", "dish_id": chosen["id"], "quantity": old["quantity"], "diet": diet, "allergens": allergens})
         calls.append(TOOL_PREVIEW_ORDER)
         preview = tool_runner(TOOL_PREVIEW_ORDER, {"budget_paise": state.get("budget_paise")})
         return {
@@ -471,6 +489,8 @@ def _build_graph(tool_runner: ToolRunner):
             menu_args["restaurant_id"] = restaurant_id
         elif city:
             menu_args["city"] = city
+        if parsed.max_eta_minutes:
+            menu_args["max_eta_minutes"] = parsed.max_eta_minutes
         if parsed.spice:
             menu_args["spice"] = parsed.spice
         if parsed.dish_query and not conflicting_allergen:
@@ -489,6 +509,12 @@ def _build_graph(tool_runner: ToolRunner):
             }
 
         dishes = menu_data.get("dishes", [])
+        preferred = state.get("preferred_id")
+        if preferred and not conflicting_allergen:
+            dishes = [d for d in dishes if d["id"] == preferred]
+        if parsed.max_eta_minutes and not dishes and not conflicting_allergen:
+            return {"tool_calls": calls, "status": "refused", "refused": True,
+                    "reply": f"No match within {parsed.max_eta_minutes} minutes. Would you like to allow more time?"}
 
         # Filter cuisine if requested
         if parsed.cuisine:
@@ -605,9 +631,11 @@ def _build_graph(tool_runner: ToolRunner):
             if parsed.max_total_rupees is not None
             else state.get("budget_paise")
         )
-        if parsed.browsing and budget_paise is None:
-            budget_paise = state.get("profile_budget_paise")
-        if budget_paise is not None and (parsed.quantity <= 1 or parsed.browsing or parsed.max_total_rupees is not None):
+        if state.get("budget_paise"):
+            budget_paise = min(budget_paise or state["budget_paise"], state["budget_paise"])
+        if state.get("profile_budget_paise"):
+            budget_paise = min(budget_paise or state["profile_budget_paise"], state["profile_budget_paise"])
+        if budget_paise is not None:
             budget_dishes = [
                 d for d in cuisine_dishes
                 if calculate_bill(d["price_paise"] * parsed.quantity).total_paise <= budget_paise
@@ -618,6 +646,8 @@ def _build_graph(tool_runner: ToolRunner):
         if not budget_dishes:
             cheapest = min(cuisine_dishes, key=lambda d: d["price_paise"]) if cuisine_dishes else None
             diff_text = ""
+            top = min(cuisine_dishes, key=lambda d: (-d["rating"], d["price_paise"]), default=None)
+            high_value = bool(top and calculate_bill(top["price_paise"] * parsed.quantity).total_paise > HIGH_VALUE_THRESHOLD_PAISE)
             if cheapest and parsed.max_total_rupees is not None:
                 c_total = calculate_bill(cheapest["price_paise"] * parsed.quantity).total_paise
                 diff = c_total - (parsed.max_total_rupees * 100)
@@ -627,6 +657,7 @@ def _build_graph(tool_runner: ToolRunner):
                 "tool_calls": calls,
                 "status": "refused",
                 "refused": True,
+                "requires_high_value_ack": high_value,
                 "alternatives": cuisine_dishes[:3],
                 "needs_confirmation": False,
                 "decision_reasons": [
@@ -637,7 +668,7 @@ def _build_graph(tool_runner: ToolRunner):
                         code="BUDGET_EXCEEDED",
                         same_restaurant_alternative=cheapest,
                     )
-                ],
+                ] + ([_reason("high_value_ack", "High-value order", "The top-rated match exceeds 2,000 rupees and would also need separate confirmation.")] if high_value else []),
                 "reply": (
                     f"No open safe dishes fit within your budget"
                     f"{f' of ₹{parsed.max_total_rupees}' if parsed.max_total_rupees else ''}.{diff_text} "
@@ -683,6 +714,7 @@ def _build_graph(tool_runner: ToolRunner):
                     "action": "add",
                     "dish_id": chosen["id"],
                     "quantity": parsed.quantity,
+                    "budget_paise": budget_paise,
                     "diet": diet,
                     "allergens": allergens,
                 },
@@ -690,7 +722,7 @@ def _build_graph(tool_runner: ToolRunner):
             calls.append(TOOL_PREVIEW_ORDER)
             preview = tool_runner(
                 TOOL_PREVIEW_ORDER,
-                {"budget_paise": budget_paise if (budget_paise and parsed.quantity <= 1) else None},
+                {"budget_paise": budget_paise},
             )
         except ServiceError as exc:
             is_budget = exc.code.value == "BUDGET_EXCEEDED"
@@ -874,27 +906,68 @@ def run_genie(
     last_dish_id: Optional[str] = None,
     use_llm: bool = True,
     include_safety_trace: bool = True,
+    on_tool=None,
+    suggested_ids: Optional[list[str]] = None,
+    previous_eta: Optional[int] = None,
 ) -> dict[str, Any]:
     profile = db.get(UserProfile, user.id)
 
+    choice = resolve_choice(db, user, message, suggested_ids or [])
+    if choice.get("question"):
+        return {"status": "clarification_needed", "reply": choice["question"], "tool_calls": [],
+                "clarifying_question": True, "alternatives": [], "decision_reasons": []}
+    message = choice.get("message", message)
+    intent = parse_intent(message, last_dish_id=last_dish_id, pending_confirmation_token=pending_confirmation_token)
+    eta = intent.max_eta_minutes or previous_eta
+    if intent.max_total_rupees is not None:
+        budget_paise = intent.max_total_rupees * 100
+    if intent.kind in ("swap", "modify_qty") and intent.unsupported_allergens:
+        return {"status": "refused", "refused": True, "tool_calls": [], "alternatives": [],
+                "reply": "I cannot verify that allergy. Your cart is unchanged."}
+
     def tool_runner(name: str, args: dict[str, Any]) -> Any:
-        return call_tool(db, user, name, args)
+        if on_tool:
+            on_tool(name)
+        if name == TOOL_UPDATE_CART:
+            db.info["defer_cart_commit"] = True
+            if budget_paise:
+                args["budget_paise"] = budget_paise
+        if name == TOOL_GET_MENU and eta:
+            args["max_eta_minutes"] = eta
+        if name == TOOL_PREVIEW_ORDER:
+            db.info["max_eta_minutes"] = eta
+            db.info["extra_allergens"] = intent.extra_allergens
+        try:
+            return call_tool(db, user, name, args)
+        except ServiceError:
+            db.rollback()
+            raise
 
     compiled = _build_graph(tool_runner)
-    result = compiled.invoke(
-        {
-            "message": message,
-            "profile_diet": profile.diet if profile else "nonveg",
-            "profile_allergens": list(profile.allergens) if profile and profile.allergens else [],
-            "profile_city": profile.city if profile else None,
-            "profile_budget_paise": profile.budget_paise if profile else None,
-            "pending_confirmation_token": pending_confirmation_token,
-            "high_value_ack": high_value_ack,
-            "budget_paise": budget_paise,
-            "last_restaurant_id": last_restaurant_id,
-            "last_dish_id": last_dish_id,
-        }
-    )
+    inputs = {
+        "preferred_id": choice.get("id"),
+        "message": message,
+        "profile_diet": profile.diet if profile else "nonveg",
+        "profile_allergens": list(profile.allergens) if profile and profile.allergens else [],
+        "profile_city": profile.city if profile else None,
+        "profile_budget_paise": profile.budget_paise if profile else None,
+        "pending_confirmation_token": pending_confirmation_token,
+        "high_value_ack": high_value_ack,
+        "budget_paise": budget_paise,
+        "last_restaurant_id": last_restaurant_id,
+        "last_dish_id": last_dish_id,
+    }
+    try:
+        result = compiled.invoke(inputs)
+        if result.get("status") == "cart_cleared":
+            db.commit()
+    except ServiceError as exc:
+        db.rollback()
+        result = {"status": "refused", "refused": True, "reply": exc.message, "error": exc.to_dict()}
+    finally:
+        db.info.pop("defer_cart_commit", None)
+        db.info.pop("max_eta_minutes", None)
+        db.info.pop("extra_allergens", None)
 
     detected_lang = detect_language(message)
     profile_diet = profile.diet if profile else "nonveg"
@@ -987,6 +1060,8 @@ def run_genie(
         "status": result.get("status", "ok"),
         "reply": reply_text,
         "detected_language": detected_lang,
+        "budget_paise": budget_paise,
+        "max_eta_minutes": eta,
         "tool_calls": result.get("tool_calls", []),
         "needs_confirmation": bool(result.get("needs_confirmation", False)),
         "requires_high_value_ack": bool(result.get("requires_high_value_ack", False)),

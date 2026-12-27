@@ -6,7 +6,7 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Address, Restaurant
+from app.db.models import Address, Restaurant, UserPreference
 
 EARTH_RADIUS_KM = 6371.0
 MINUTES_PER_KM = 3.0  # 20 km/h
@@ -42,6 +42,7 @@ def resolve_delivery_point(
 
     Read-only: never modifies any delivery address.
     """
+    label = session.scalar(select(UserPreference.value).filter_by(user_id=user_id, key="delivery_address"))
     addr = session.scalar(
         select(Address)
         .where(Address.user_id == user_id)
@@ -54,7 +55,7 @@ def resolve_delivery_point(
             float(addr.lng),
             {
                 "id": str(addr.id),
-                "label": addr.label,
+                "label": label or addr.label,
                 "lat": addr.lat,
                 "lng": addr.lng,
                 "source": "saved_address",
@@ -65,7 +66,7 @@ def resolve_delivery_point(
         clat,
         clng,
         {
-            "label": f"{restaurant.city} centroid",
+            "label": label or f"{restaurant.city} centroid",
             "lat": round(clat, 6),
             "lng": round(clng, 6),
             "source": "city_centroid",

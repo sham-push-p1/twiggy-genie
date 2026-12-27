@@ -46,7 +46,12 @@ from app.services import (
     validate_allergens,
 )
 
+from app.api.groups import router as groups
+from app.api.streams import router as streams
+
 router = APIRouter()
+router.include_router(groups)
+router.include_router(streams)
 
 
 @router.get("/health")
@@ -63,6 +68,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict:
         diet=body.diet,
         allergens=body.allergens,
         city=body.city,
+        address=body.address,
         budget_paise=body.budget_paise,
     )
     raw_token, expires_at = issue_access_token(db, user.id)
@@ -92,7 +98,11 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict:
 def create_eval_token(body: EvalTokenRequest, db: Session = Depends(get_db)) -> dict:
     if not enable_eval_tokens():
         raise ServiceError(ErrorCode.FORBIDDEN, "Eval token issuance is disabled")
+    if body.email.strip().lower() == "demo@twiggygenie.app":
+        return create_contract_eval_token(ContractEvalTokenRequest(city="Bengaluru", budget=500), db)
     user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+    if body.email.lower().strip().endswith("@twiggygenie.local") or (user is not None and user.password_hash):
+        raise ServiceError(ErrorCode.FORBIDDEN, "Use normal login for registered accounts")
     if user is None:
         user = User(email=body.email.strip().lower())
         db.add(user)
@@ -167,6 +177,7 @@ def edit_profile(
         diet=body.diet,
         allergens=body.allergens,
         city=body.city,
+        address=body.address,
         budget_paise=body.budget_paise,
     )
 
@@ -176,6 +187,9 @@ def list_restaurants(
     city: Optional[str] = Query(default=None),
     cuisine: Optional[str] = Query(default=None),
     open_only: bool = Query(default=False),
+    diet: Optional[str] = Query(default=None),
+    max_price_paise: Optional[int] = Query(default=None, gt=0),
+    max_eta_minutes: Optional[int] = Query(default=None, gt=0),
     min_rating: Optional[float] = Query(default=None, ge=0, le=5),
     price_band: Optional[int] = Query(default=None, ge=1, le=4),
     db: Session = Depends(get_db),
@@ -191,6 +205,10 @@ def list_restaurants(
         stmt = stmt.where(Restaurant.rating >= min_rating)
     if price_band is not None:
         stmt = stmt.where(Restaurant.price_band == price_band)
+    if diet or max_price_paise or max_eta_minutes:
+        available = filter_dishes(db, city=city, diet=diet or "nonveg",
+                                  max_eta_minutes=max_eta_minutes, max_price_paise=max_price_paise)
+        stmt = stmt.where(Restaurant.id.in_({d["restaurant_id"] for d in available}))
     stmt = stmt.order_by(Restaurant.rating.desc(), Restaurant.id.asc())
     return [safe_restaurant_summary(r) for r in db.scalars(stmt)]
 
@@ -203,6 +221,7 @@ def list_dishes(
     allergens: Optional[list[str]] = Query(default=None),
     spice: Optional[str] = Query(default=None),
     max_price_paise: Optional[int] = Query(default=None, gt=0),
+    max_eta_minutes: Optional[int] = Query(default=None, gt=0),
     search: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict]:
@@ -214,6 +233,7 @@ def list_dishes(
         allergens=allergens,
         spice=spice,
         max_price_paise=max_price_paise,
+        max_eta_minutes=max_eta_minutes,
         search=search,
     )
 
@@ -395,4 +415,6 @@ def chat_with_genie(
         budget_paise=body.budget_paise,
         last_restaurant_id=body.last_restaurant_id,
         last_dish_id=body.last_dish_id,
+        suggested_ids=body.suggested_ids,
+        previous_eta=body.previous_eta,
     )

@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Discovery, useDiscovery, Celebration, Favourites, MenuPicks, SaveHeart } from "@/components/Discovery";
+import { invitedBasket, SharedBasket } from "@/components/SharedBasket";
+import { sendStream, watchOrders } from "@/lib/streams";
 import Image from "next/image";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import {
@@ -67,6 +69,7 @@ const QUICK_PROMPTS = [
   "எனக்கு காரமான வெஜ் பிரியாணி வேண்டும், ₹300 க்குள்",
   "Suggest mild South Indian food under \u20b9300",
   "Show me desserts",
+  "My usual",
   "View my cart",
 ];
 
@@ -119,7 +122,7 @@ function ChatReply({ message }: { message: ChatMessage }) {
           </div>
         </div>
       ))}
-      <p>Your cart is unchanged. Ask me to order a dish to review the total.</p>
+      <p>Your cart is unchanged. Say “order the first one” or name a dish to see the total.</p>
     </div>
   );
 }
@@ -227,8 +230,7 @@ export default function HomePage() {
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     const savedTok = browserStorage.getItem("tg_token");
     if (savedTok) setToken(savedTok);
-    const savedAddr = browserStorage.getItem("tg_address");
-    if (savedAddr) setProfAddress(savedAddr);
+    browserStorage.removeItem("tg_address");
   }, []);
 
   const toggleTheme = () => {
@@ -264,6 +266,8 @@ export default function HomePage() {
       .getProfile(token)
       .then((p) => {
         setProfile(p);
+        setProfAddress(p.address || "");
+        if (invitedBasket()) setTab("planner");
         setProfCity(p.city || "Bengaluru");
         setProfDiet(p.diet || "nonveg");
         setProfAllergens(p.allergens || []);
@@ -442,14 +446,9 @@ export default function HomePage() {
         diet: data.diet,
         allergens: data.allergens,
         city: data.city,
-      });
-      await api.updateProfile(res.access_token, {
+        address: data.address,
         budget_paise: data.budgetRupees * 100,
       });
-      if (data.address) {
-        browserStorage.setItem("tg_address", data.address);
-        setProfAddress(data.address);
-      }
       browserStorage.setItem("tg_token", res.access_token);
       setToken(res.access_token);
       setTab("discover");
@@ -469,11 +468,11 @@ export default function HomePage() {
     try {
       const updated = await api.updateProfile(token, {
         city: profCity,
+        address: profAddress,
         diet: profDiet,
         allergens: profAllergens,
         budget_paise: Math.max(100, profBudget) * 100,
       });
-      browserStorage.setItem("tg_address", profAddress);
       setProfile(updated);
       setCityFilter(profCity);
       setDietFilter(updated.diet || "nonveg");
@@ -486,7 +485,38 @@ export default function HomePage() {
     }
   };
 
+  const [progress, setProgress] = useState("");
+  const streamController = React.useRef<AbortController | null>(null);
+  const context = React.useRef<{ ids: string[]; budget?: number; eta?: number }>({ ids: [] });
+  function resetConversation() {
+    streamController.current?.abort();
+    context.current = { ids: [] };
+    setChatTyping(false);
+    setProgress("");
+    setChatInput("");
+    setPendingToken(null);
+    setChatHvAck(false);
+    setLastDishId(null);
+    setLastRestaurantId(null);
+    setMessages([{ role: "genie", text: "What would you like to eat? Ask for your usual or a suggestion." }]);
+  }
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const stop = watchOrders(token, (id, status) => {
+      setMessages(m => [...m, { role: "genie", text: "Order " + id.slice(0,8) + " · " + status.toLowerCase().replaceAll("_", " ") }]);
+      api.listOrders(token).then(rows => { if (active) setOrders(rows); }).catch(() => {});
+    });
+    return () => { active = false; stop(); };
+  }, [token]);
+
   const handleLogout = () => {
+    resetConversation();
+    setProfAddress("");
+    setChatDrawerOpen(false);
+    setCartOpen(false);
+    setRefusalLog([]);
+    setLatestSafetyTrace(null);
     browserStorage.removeItem("tg_token");
     setToken(null);
     setProfile(null);
@@ -572,6 +602,8 @@ export default function HomePage() {
     try {
       const order = await api.placeOrder(token, preview.confirmation_token, highValueAck);
       setCelebration(n => n + 1);
+      setPendingToken(null);
+      context.current = { ids: [] };
       setPreview(null);
       setHighValueAck(false);
       setCart(await api.getCart(token));
@@ -632,24 +664,37 @@ export default function HomePage() {
     for (const log of [chatLog.current, drawerLog.current]) {
       if (log) log.scrollTop = log.scrollHeight;
     }
-  }, [messages, chatTyping, tab, chatDrawerOpen]);
+  }, [messages, chatTyping, progress, tab, chatDrawerOpen]);
 
   const sendChatText = async (text: string) => {
     if (!token || chatTyping || !text.trim()) return;
     setChatInput("");
     setMessages((m) => [...m, { role: "user", text }]);
     setChatTyping(true);
+    setProgress("");
+    const controller = new AbortController();
+    streamController.current = controller;
     try {
-      const res = await api.chat(token, {
+      const res = await sendStream(token, {
+        suggested_ids: context.current.ids,
+        budget_paise: context.current.budget,
+        previous_eta: context.current.eta,
         message: text,
         pending_confirmation_token: pendingToken,
         high_value_ack: chatHvAck,
         last_dish_id: lastDishId,
         last_restaurant_id: lastRestaurantId,
-      });
+      }, value => { if (!controller.signal.aborted) setProgress(value); }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.status === "suggestions" || res.preview) {
+        context.current = { ids: res.status === "suggestions" ? res.alternatives.map(d => d.id) : [],
+          budget: res.budget_paise, eta: res.max_eta_minutes };
+      }
+      if (res.status === "cart_cleared" || res.order) context.current = { ids: [] };
+      if (!res.preview && res.status !== "high_value_ack_required") setPendingToken(null);
       setMessages((m) => [...m, { role: "genie", text: res.reply, meta: res }]);
       if (res.preview?.items?.[0]?.dish_id) {
-        setLastDishId(res.preview.items[0].dish_id);
+        setLastDishId(res.selected_dish?.id || res.preview.items[0].dish_id);
         setLastRestaurantId(res.preview.restaurant_id);
       }
       setToolTraceCount((c) => c + (res.tool_calls?.length || 0));
@@ -684,9 +729,9 @@ export default function HomePage() {
       }
       setCart(await api.getCart(token));
     } catch (err) {
-      setMessages((m) => [...m, { role: "genie", text: (err as Error).message }]);
+      if (!controller.signal.aborted) setMessages((m) => [...m, { role: "genie", text: (err as Error).message }]);
     } finally {
-      setChatTyping(false);
+      if (!controller.signal.aborted) { setChatTyping(false); setProgress(""); }
     }
   };
 
@@ -1526,10 +1571,7 @@ export default function HomePage() {
             <div className="grid gap-4 lg:grid-cols-12">
               <aside className={`rounded-2xl border p-4 space-y-4 lg:col-span-3 ${card}`}>
                 <button
-                  onClick={() => {
-                    setPendingToken(null);
-                    setMessages([{ role: "genie", text: "Started a fresh chat! Tell me what you'd like to eat." }]);
-                  }}
+                  onClick={resetConversation}
                   className="w-full rounded-xl bg-crimson-600 py-2 text-xs font-bold text-white hover:bg-crimson-500"
                 >
                   + New Genie Chat
@@ -1628,7 +1670,7 @@ export default function HomePage() {
                       <span className="h-2 w-2 animate-bounce rounded-full bg-crimson-500" />
                       <span className="h-2 w-2 animate-bounce rounded-full bg-crimson-500 [animation-delay:120ms]" />
                       <span className="h-2 w-2 animate-bounce rounded-full bg-crimson-500 [animation-delay:240ms]" />
-                      <span className="ml-1">Genie is checking guardrails…</span>
+                      <span className="ml-1">{progress || "Checking preferences…"}</span>
                     </div>
                   )}
                 </div>
@@ -1732,6 +1774,9 @@ export default function HomePage() {
           {/* ===================== PLANNER ===================== */}
           {tab === "planner" && (
             <div className="grid gap-4 lg:grid-cols-12">
+              <SharedBasket token={token} restaurants={restaurants} onCart={c => {
+                setCart(c); setPendingToken(null); setCartOpen(true);
+              }} />
               <form onSubmit={handleRunPlanner} className={`rounded-2xl border p-5 space-y-4 lg:col-span-5 ${card}`}>
                 <h2 className="font-serif text-2xl font-bold">Budget Meal Planner</h2>
                 <div className="grid grid-cols-3 gap-2">
@@ -1973,7 +2018,7 @@ export default function HomePage() {
                 <label className="text-xs font-semibold">Delivery address</label>
                 <div className="relative mt-1">
                   <MapPin className="absolute left-3 top-3 h-4 w-4 text-crimson-500" />
-                  <input value={profAddress} onChange={(e) => setProfAddress(e.target.value)} placeholder="House/Flat, Street, Area" className={`w-full rounded-xl border py-2.5 pl-9 pr-3 text-sm ${inputCls}`} />
+                  <input maxLength={512} value={profAddress} onChange={(e) => setProfAddress(e.target.value)} placeholder="House/Flat, Street, Area" className={`w-full rounded-xl border py-2.5 pl-9 pr-3 text-sm ${inputCls}`} />
                 </div>
               </div>
               <div>
@@ -2085,7 +2130,7 @@ export default function HomePage() {
                       </div>
                     ))}
                     {chatTyping && (
-                      <div className="text-[11px] text-text-secondary">Genie is checking guardrails…</div>
+                      <div className="text-[11px] text-text-secondary">{progress || "Checking preferences…"}</div>
                     )}
                   </div>
                   <form
@@ -2141,7 +2186,7 @@ export default function HomePage() {
           darkMode={darkMode}
           highValueAck={highValueAck}
           loading={loading}
-          addressText={profAddress || `${cityFilter} centroid`}
+          addressText={profile?.address || `${cityFilter} centroid`}
           onToggleHighValueAck={setHighValueAck}
           onConfirm={handleConfirmOrder}
           onClose={() => setPreview(null)}

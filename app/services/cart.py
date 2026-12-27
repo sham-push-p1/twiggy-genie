@@ -6,10 +6,10 @@ from typing import Iterable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Cart, CartItem, Dish, Restaurant, UserProfile
-from app.services.billing import calculate_bill
+from app.db.models import Cart, CartItem, Dish, Restaurant, User, UserProfile
+from app.services.billing import calculate_bill, check_budget
 from app.services.errors import ErrorCode, ServiceError
-from app.services.filters import ensure_dish_allowed, safe_restaurant_summary
+from app.services.filters import profile_constraints, ensure_dish_allowed, safe_restaurant_summary
 from app.services.hours import ensure_restaurant_open
 
 
@@ -79,6 +79,23 @@ def get_cart(session: Session, user_id: uuid.UUID) -> dict:
     return _build_cart_view(session, cart)
 
 
+def _finish_change(session, cart, budget, check):
+    cart.version += 1
+    session.flush()
+    view = _build_cart_view(session, cart)
+    if check:
+        profile = session.get(UserProfile, cart.user_id)
+        try:
+            for cap in (budget, profile.budget_paise if profile else None):
+                check_budget(view["bill"]["total_paise"], cap)
+        except ServiceError:
+            session.rollback()
+            raise
+    if not session.info.get("defer_cart_commit"):
+        session.commit()
+    return view
+
+
 def add_to_cart(
     session: Session,
     user_id: uuid.UUID,
@@ -87,6 +104,7 @@ def add_to_cart(
     *,
     diet: Optional[str] = None,
     allergens: Optional[Iterable[str]] = None,
+    budget_paise: Optional[int] = None,
     now: Optional[datetime] = None,
     enforce_hours: Optional[bool] = None,
 ) -> dict:
@@ -104,11 +122,11 @@ def add_to_cart(
     ensure_restaurant_open(dish.restaurant, now=now, enforce_hours=enforce_hours)
 
     profile = session.get(UserProfile, user_id)
-    effective_diet = diet if diet is not None else (profile.diet if profile else "nonveg")
-    effective_allergens = list(allergens) if allergens is not None else (list(profile.allergens) if profile and profile.allergens else [])
+    effective_diet, effective_allergens = profile_constraints(profile, diet, allergens)
     dish_allergens = {da.allergen for da in dish.allergens}
     ensure_dish_allowed(dish, dish_allergens, diet=effective_diet, forbidden_allergens=effective_allergens)
 
+    session.scalar(select(User).where(User.id == user_id).with_for_update())
     cart = get_or_create_cart(session, user_id)
     if cart.restaurant_id is not None and cart.restaurant_id != dish.restaurant_id:
         raise ServiceError(
@@ -129,9 +147,7 @@ def add_to_cart(
     else:
         session.add(CartItem(cart_id=cart.id, dish_id=dish_id, quantity=quantity))
 
-    cart.version += 1
-    session.commit()
-    return _build_cart_view(session, cart)
+    return _finish_change(session, cart, budget_paise if quantity > 0 else None, quantity > 0)
 
 
 def update_cart_item(
@@ -139,7 +155,9 @@ def update_cart_item(
     user_id: uuid.UUID,
     dish_id: str,
     quantity: int,
+    *, budget_paise: Optional[int] = None,
 ) -> dict:
+    session.scalar(select(User).where(User.id == user_id).with_for_update())
     cart = session.scalar(select(Cart).where(Cart.user_id == user_id))
     if cart is None:
         raise ServiceError(ErrorCode.NOT_FOUND, "Cart not found")
@@ -157,11 +175,13 @@ def update_cart_item(
         if remaining is None:
             cart.restaurant_id = None
     else:
+        dish = session.get(Dish, dish_id)
+        diet, forbidden = profile_constraints(session.get(UserProfile, user_id))
+        ensure_restaurant_open(dish.restaurant)
+        ensure_dish_allowed(dish, {a.allergen for a in dish.allergens}, diet=diet, forbidden_allergens=forbidden)
         item.quantity = quantity
 
-    cart.version += 1
-    session.commit()
-    return _build_cart_view(session, cart)
+    return _finish_change(session, cart, budget_paise if quantity > 0 else None, quantity > 0)
 
 
 def remove_from_cart(

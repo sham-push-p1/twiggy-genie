@@ -213,3 +213,12 @@ class OrderStatusHistory(Base):
     order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(16))
     changed_at: Mapped[datetime] = _now()
+
+
+class GroupBasket(Base):
+    __tablename__ = "group_baskets"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    items: Mapped[list] = mapped_column(JsonType, default=list)

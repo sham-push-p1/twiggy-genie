@@ -178,6 +178,7 @@ export interface ContextualRecommendationsResponse {
 }
 
 export interface UserProfile {
+  address?: string | null;
   user_id: string;
   email: string;
   diet: string;
@@ -211,6 +212,9 @@ export interface SafetyTrace {
 }
 
 export interface ChatResponse {
+  selected_dish?: Dish | null;
+  budget_paise?: number;
+  max_eta_minutes?: number;
   status: string;
   reply: string;
   detected_language?: string;
@@ -231,7 +235,7 @@ export function formatRupees(paise: number): string {
   return `₹${(paise / 100).toFixed(2)}`;
 }
 
-async function request<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
@@ -250,7 +254,7 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
 }
 
 export const api = {
-  register: (body: { email: string; password: string; diet: string; allergens: string[]; city?: string }) =>
+  register: (body: { email: string; password: string; diet: string; allergens: string[]; city?: string; address?: string; budget_paise?: number }) =>
     request<{ access_token: string; profile: UserProfile }>("/auth/register", {
       method: "POST",
       body: JSON.stringify(body),
@@ -266,7 +270,7 @@ export const api = {
       body: JSON.stringify({ email }),
     }),
   getProfile: (token: string) => request<UserProfile>("/profile", {}, token),
-  updateProfile: (token: string, body: Partial<{ diet: string; allergens: string[]; city: string; budget_paise: number }>) =>
+  updateProfile: (token: string, body: Partial<{ address: string; diet: string; allergens: string[]; city: string; budget_paise: number }>) =>
     request<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(body) }, token),
   listRestaurants: (params: { city?: string; open_only?: boolean }) => {
     const qs = new URLSearchParams();
@@ -319,6 +323,7 @@ export const api = {
     token: string,
     body: {
       message: string;
+      budget_paise?: number;
       pending_confirmation_token?: string | null;
       high_value_ack?: boolean;
       last_restaurant_id?: string | null;

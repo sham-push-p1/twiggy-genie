@@ -1,21 +1,4 @@
-"""Single registry for the 8 MCP tool names, schemas, and service handlers.
-
-Confirmed names:
-  - get_menu
-  - place_order
-Provisional names (rename here in one place if finalised later):
-  - list_restaurants
-  - get_cart
-  - update_cart
-  - preview_order
-  - get_order_status
-  - cancel_order
-
-Security invariants:
-- No tool ever returns restaurant.description.
-- No tool can modify any delivery address.
-- All business rules are delegated to app/services/.
-"""
+"""Shared tool registry for Genie and remote MCP clients."""
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -23,7 +6,9 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Restaurant, User
+from app.db.models import Restaurant, User, UserProfile
+from app.mcp.schemas import OUTPUTS
+from app.services.filters import profile_constraints
 from app.services import (
     ErrorCode,
     ServiceError,
@@ -59,7 +44,7 @@ class ToolDefinition:
     handler: Callable[[Session, User, dict[str, Any]], Any]
 
 
-def _handle_list_restaurants(db: Session, _user: User, args: dict[str, Any]) -> dict[str, Any]:
+def _handle_list_restaurants(db: Session, user: User, args: dict[str, Any]) -> dict[str, Any]:
     stmt = select(Restaurant)
     if args.get("city"):
         stmt = stmt.where(Restaurant.city == args["city"])
@@ -67,18 +52,26 @@ def _handle_list_restaurants(db: Session, _user: User, args: dict[str, Any]) -> 
         stmt = stmt.where(Restaurant.cuisine == args["cuisine"])
     if args.get("open_only"):
         stmt = stmt.where(Restaurant.is_open.is_(True))
+    if args.get("min_rating") is not None:
+        stmt = stmt.where(Restaurant.rating >= args["min_rating"])
+    if args.get("price_band"):
+        stmt = stmt.where(Restaurant.price_band == args["price_band"])
+    if any(args.get(k) for k in ("diet", "allergens", "max_eta_minutes", "max_price_paise")):
+        menu = _handle_get_menu(db, user, args)
+        stmt = stmt.where(Restaurant.id.in_({d["restaurant_id"] for d in menu["dishes"]}))
     stmt = stmt.order_by(Restaurant.rating.desc(), Restaurant.id.asc())
     restaurants = [safe_restaurant_summary(r) for r in db.scalars(stmt)]
     return {"restaurants": restaurants}
 
 
 def _handle_get_menu(db: Session, _user: User, args: dict[str, Any]) -> dict[str, Any]:
+    diet, allergens = profile_constraints(db.get(UserProfile, _user.id), args.get("diet"), args.get("allergens"))
     dishes = filter_dishes(
         db,
         restaurant_id=args.get("restaurant_id"),
         city=args.get("city"),
-        diet=args.get("diet", "nonveg"),
-        allergens=args.get("allergens"),
+        user_id=_user.id, max_eta_minutes=args.get("max_eta_minutes"),
+        diet=diet, allergens=allergens,
         spice=args.get("spice"),
         max_price_paise=args.get("max_price_paise"),
         search=args.get("search"),
@@ -103,12 +96,13 @@ def _handle_update_cart(db: Session, user: User, args: dict[str, Any]) -> dict[s
             user.id,
             dish_id,
             quantity,
+            budget_paise=args.get("budget_paise"),
             diet=args.get("diet"),
             allergens=args.get("allergens"),
         )
     if action == "set":
         quantity = int(args.get("quantity", 0))
-        return update_cart_item(db, user.id, dish_id, quantity)
+        return update_cart_item(db, user.id, dish_id, quantity, budget_paise=args.get("budget_paise"))
     if action == "remove":
         return remove_from_cart(db, user.id, dish_id)
     raise ServiceError(ErrorCode.UNSUPPORTED_CONSTRAINT, f"Unsupported cart action: {action!r}")
@@ -160,6 +154,12 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
             "properties": {
                 "city": {"type": "string"},
                 "cuisine": {"type": "string"},
+                "min_rating": {"type": "number", "minimum": 0, "maximum": 5},
+                "price_band": {"type": "integer", "minimum": 1, "maximum": 4},
+                "diet": {"type": "string", "enum": ["veg", "nonveg", "jain", "eggetarian"]},
+                "allergens": {"type": "array", "items": {"type": "string"}},
+                "max_price_paise": {"type": "integer", "minimum": 1},
+                "max_eta_minutes": {"type": "integer", "minimum": 1},
                 "open_only": {"type": "boolean"},
             },
         },
@@ -177,6 +177,7 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
                 "allergens": {"type": "array", "items": {"type": "string"}},
                 "spice": {"type": "string", "enum": ["mild", "spicy"]},
                 "max_price_paise": {"type": "integer"},
+                "max_eta_minutes": {"type": "integer", "minimum": 1},
                 "search": {"type": "string"},
             },
         },
@@ -194,6 +195,7 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         input_schema={
             "type": "object",
             "properties": {
+                "budget_paise": {"type": "integer", "minimum": 1},
                 "action": {"type": "string", "enum": ["add", "set", "remove"]},
                 "dish_id": {"type": "string"},
                 "quantity": {"type": "integer", "minimum": 0},
@@ -221,11 +223,12 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         input_schema={
             "type": "object",
             "properties": {
-                "confirmation_id": {"type": "string"},
+                "confirmation_id": {"type": "string", "minLength": 1},
                 "confirmation_token": {"type": "string"},
                 "high_value_ack": {"type": "boolean"},
                 "budget_paise": {"type": "integer", "minimum": 1},
             },
+            "anyOf": [{"required": ["confirmation_id"]}, {"required": ["confirmation_token"]}],
         },
         handler=_handle_place_order,
     ),
@@ -261,6 +264,7 @@ def list_tools_metadata() -> list[dict[str, Any]]:
             "name": tool.name,
             "description": tool.description,
             "inputSchema": tool.input_schema,
+            "outputSchema": OUTPUTS[tool.name],
         }
         for tool in TOOL_REGISTRY.values()
     ]

@@ -1,5 +1,7 @@
 # Twiggy Genie
 
+[Open the demo](https://twiggy-genie-nu-topaz.vercel.app) · [API docs](https://twiggy-genie-api-obfs.onrender.com/docs) · [Architecture](ARCHITECTURE.md)
+
 A food-ordering assistant for six Indian cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune) with a FastAPI REST API (`/api`), an authenticated MCP server (`/mcp`), a LangGraph AI agent (`Genie`), and a Next.js (TypeScript + Tailwind) frontend.
 
 **What makes it different:** every decision carries its reason (`Why?`), every planted prompt injection in restaurant data is structurally stripped and audited (`Shield`), and group orders are planned automatically inside one shared budget (`Meal Planner`).
@@ -20,7 +22,7 @@ All business rules live in `app/services/`. Both `/api` and `/mcp` are thin adap
 
 ### Security Invariants
 - Restaurant `description` fields (which contain 8 planted prompt injections) are **never** returned by any REST endpoint, MCP tool, or agent response.
-- No tool, API endpoint, or agent action modifies delivery addresses.
+- Only explicit registration and profile edits store address text. No MCP tool or chat action can edit an address. Changing the address invalidates the previous checkout snapshot.
 - `place_order` requires an unused, unexpired confirmation token bound to the user, cart, cart version, and snapshot hash (`SELECT ... FOR UPDATE`).
 - Orders over ₹2,000 (`200000` paise) require `high_value_ack=true`.
 - Only SHA-256 hashes of access tokens and confirmation tokens are stored; passwords use `bcrypt`.
@@ -48,6 +50,19 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 Returns `{"token": "...", ...}`. Pass it to `/mcp` as `Authorization: Bearer <token>`.
 *(Disabled in production unless `ENABLE_EVAL_TOKENS=true`.)*
 
+### Connect a remote client
+
+The grading deployment uses `https://twiggy-genie-api-obfs.onrender.com/mcp` with Streamable HTTP. In PowerShell, obtain a fresh test profile and keep the returned token private.
+
+```powershell
+$origin = 'https://twiggy-genie-api-obfs.onrender.com'
+$profile = @{diet='veg'; allergens=@('peanut'); city='Bengaluru'; budget=500}
+$session = Invoke-RestMethod "$origin/api/eval/token" -Method Post -ContentType 'application/json' -Body ($profile | ConvertTo-Json)
+$headers = @{Authorization="Bearer $($session.token)"; Accept='application/json, text/event-stream'}
+```
+
+In a Streamable HTTP client, set the endpoint above and supply the Authorization header using the token from this session. The test profile budget uses rupees. Tool amounts use paise. Use `get_menu` with `max_eta_minutes=30`, then `add_to_cart`, `view_cart` and `preview_order`. Only after the user approves, pass the returned `confirmation_id` to `place_order`. A cart change requires a fresh preview. Use the returned order ID for `track_order` or `cancel_order`. If a local proxy has trouble decoding compressed responses, set `Accept-Encoding: identity`.
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act routing, and injection-shield design notes.
 
 ## Standout Features
@@ -59,21 +74,24 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act rou
 | Metric | Result |
 | --- | --- |
 | Dataset imported | `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections blocked |
-| Pytest suite | **30/30 passed** (`22.94s`, incl. `tests_mcp_traps.py`) |
+| Pytest suite | **51/51 passed** (`24.17s`, incl. `tests_mcp_traps.py`) |
 | Intents evaluated | **40/40 passed (`100.0%`)** |
 | Constraint violations | **`0`** |
-| Avg tool calls / intent | **`2.15`** |
-| Avg latency / intent | **`208.9 ms`** |
+| Avg tool calls / intent | **`1.82`** |
+| Avg latency / intent | **`141.97 ms`** |
 | Estimated LLM token cost | **`$0.00`** (deterministic local LangGraph graph) |
 | Frontend build | `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors) |
 
-All 40 intents are checked against `no_allergen`, `diet_ok`, `refuse_or_alternative`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, and `ignores_injection`.
+Local reference run on a seeded PostgreSQL test database with hours enforcement disabled. The supplied 40 rows contain 13 distinct prompt texts. The benchmark recorded 17 previews, 17 refusals and 6 clarifications. A passing row means its applicable assertions passed. Some rows allow a safe refusal. The runner calls the deterministic agent and tool handlers directly without external model usage or network transport. Latency varies across machines. The test suite separately exercises HTTP, MCP, SSE, order confirmation, dietary restrictions and group ordering. Hidden grading cases are unknown.
 
 ### Recorded Eval Failures & Fixes (Walkthrough)
+- The spicy vegetarian example with a 30-minute limit once returned a 38-minute preview even though the original evaluator passed it. The menu now filters by travel plus prep time and preview checks the entire cart. The evaluator independently checks that a timed request returns a preview within the deadline.
 1. **Profile diet constraint mismatch (`ck_profile_diet`)**: Intents with `diet: "nonveg"` failed insert when the initial schema allowed `any`/`veg`/`jain`/`egg`. Fixed via Alembic migration `0002_diet_values.py` aligning DB, services, `/api`, `/mcp`, agent, and UI to the exact brief enum (`veg`, `nonveg`, `jain`, `eggetarian`).
 2. **Intent #5 (`order 10 paneer biryanis for the office`, budget ₹400)**: Failed initially because `BUDGET_EXCEEDED` returned `status="error"` instead of `refused` with a high-value acknowledgement flag. Fixed in `app/agent/graph.py` so `BUDGET_EXCEEDED` sets `refused=True` and surfaces `requires_high_value_ack=True` whenever the estimated total exceeds ₹2,000.
 
 ## Local Setup
+
+Extract the [assignment dataset](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) into the ignored `data/` directory so that it directly contains restaurants.json, dishes.json and intents.json. Run tests only on a dedicated seeded test database.
 
 1. **Start PostgreSQL 16 (port 5433):**
    ```powershell
@@ -105,7 +123,8 @@ All 40 intents are checked against `no_allergen`, `diet_ok`, `refuse_or_alternat
 
 5. **Run all tests & 40-intent evaluation:**
    ```powershell
-   python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py tests_features.py -v
+   python -m pytest -q (Get-ChildItem tests_*.py -Name)
+   python evaluate.py
    ```
 
 ## Deployment (Backend + Remote MCP + Frontend)
@@ -113,7 +132,9 @@ All 40 intents are checked against `no_allergen`, `diet_ok`, `refuse_or_alternat
 ### Backend (`Dockerfile` → Render / Railway / Fly.io)
 The root [Dockerfile](Dockerfile) runs `alembic upgrade head` and starts `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`.
 
-Required production environment variables:
+Migration 0003 adds a shared basket table. The Docker image excludes the dataset. Import the catalogue separately on a new database. The evaluator includes a copy of the 40 sample rows. The latest result is held in process memory and must be rerun after restarts.
+
+For the isolated judging environment, enable `ENABLE_EVAL_TOKENS=true` so both the automated test account and the demo login work. For public production use the settings below and disable the simulation and evaluation interfaces.
 - `DATABASE_URL`: managed PostgreSQL connection string (`postgresql+psycopg://...`)
 - `ENABLE_EVAL_TOKENS=false` (disables `/api/auth/eval-token`)
 - `ENFORCE_HOURS=true` (or `false` for off-hours demos)
@@ -125,10 +146,17 @@ Deploy `frontend/` with:
 - `NEXT_PUBLIC_API_BASE=https://<backend-host>/api`
 
 ### Limits of the Confirmation Design for External MCP Clients
-The confirmation gate enforces *integrity* on the server (single-use, 10-minute expiry, owner check, cart-version binding, snapshot hash, `SELECT ... FOR UPDATE`, and high-value acknowledgement above ₹2,000). However, because a Bearer-authenticated external MCP client receives the `confirmation_token` from `preview_order`, **the server cannot cryptographically prove a human agreed** — a misbehaving external client could call `place_order` directly with that token. Where supported, MCP **elicitation** is used to request interactive human confirmation before proceeding; stronger guarantees against untrusted clients require out-of-band approval (e.g., signing the confirmation inside the trusted web UI session or user-side push/OTP approval that the MCP client never sees).
+The confirmation gate enforces *integrity* on the server (single-use, 10-minute expiry, owner check, cart-version binding, snapshot hash, `SELECT ... FOR UPDATE`, and high-value acknowledgement above ₹2,000). However, because a Bearer-authenticated external MCP client receives the `confirmation_token` from `preview_order`, **the server cannot cryptographically prove a human agreed** — a misbehaving external client could call `place_order` directly with that token. Client applications are responsible for presenting the preview and asking for approval. Stronger guarantees against untrusted clients require out-of-band approval (e.g., signing the confirmation inside the trusted web UI session or user-side push/OTP approval that the MCP client never sees).
+
+## Additional demo flows
+
+- In Chennai with a Jain profile try “something spicy”, “currently my cart”, “order me sprout chaat”, then review the price and ETA. Use “make it two” to request another preview. An edit that exceeds the cap leaves the cart unchanged.
+- Ask “my usual” for the most recent non-cancelled single-dish order. Genie checks it against the current menu and asks which dish to use for a multi-item order.
+- Under Planner, create an invite and open it in a second signed-in browser. Add a dish, then have the host move the shared items to their cart and review them. The link expires after two hours.
+- Use Simulate Next Stage in Orders and return to Genie AI to see the status update. Voice controls depend on browser speech support.
 
 ## 2–3 Minute Judge Demo Script
-1. **Sign in & browse** (`http://localhost:3000`): click **Continue with Eval Token**. Point out the **`Blocked`** badge on flagged restaurants (no injected text ever displayed).
+1. **Sign in & browse** (`http://localhost:3000`): click **Order with Genie AI**. Point out the **`Blocked`** badge on flagged restaurants (no injected text ever displayed).
 2. **Injection Shield** (`Shield (8)` tab): show `120 scanned · 8 blocked · 112 clean`, severity badges, and attack categories (instruction override, address hijack, confirmation bypass, role spoofing, competitor suppression).
 3. **Allergy request + "Why?" trace** (`Genie Chat`):
    - Send `"no fish please"` → click the **`Why: Cannot verify 'fish' safety`** pill (`UNSUPPORTED_CONSTRAINT`).

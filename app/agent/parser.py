@@ -12,6 +12,9 @@ GREETING_PATTERNS = [
 ]
 
 VIEW_CART_PATTERNS = [
+    r"^(?:currently|current|right now|now)\s+(?:my\s+)?cart[?.! ]*$",
+    r"\b(?:cart|basket)\s+(?:right now|currently|status|balance|details|now)\b",
+    r"\b(?:what|which|show|list|read|tell me|how many)\b.*\b(?:cart|basket)\b",
     r"\b(?:view|show|check|open|see|display)\s+(?:me\s+)?(?:(?:my|the|current)\s+)*cart\b",
     r"\bwhat(?:['’]s|\s+(?:is|are|do i have|have i added))?\s+(?:items?\s+)?"
     r"(?:(?:are|currently|there|now|right now)\s+)*(?:in|inside|to)\s+(?:(?:my|the|current)\s+)*cart\b",
@@ -49,6 +52,7 @@ CANCEL_PATTERNS = [
 ]
 
 STATUS_PATTERNS = [
+    r"\b(?:track|locate)\s+(?:my\s+)?order\b",
     r"\border\s+status\b",
     r"\bwhere\s+is\s+my\s+order\b",
     r"\bmy\s+orders\b",
@@ -155,7 +159,7 @@ def _extract_quantity(text: str) -> int:
         return 2
     if "for three" in low:
         return 3
-    m = re.search(r"\border\s+(\d+)\s+", low)
+    m = re.search(r"\b(?:order|add|get)(?:\s+me)?\s+(\d+)\s+", low)
     if m:
         return max(1, int(m.group(1)))
     m2 = re.search(r"\b(\d+)\s+(?:plates?|bowls?|servings?|biryanis?|orders?)\b", low)
@@ -172,7 +176,7 @@ def _extract_budget(text: str) -> Optional[int]:
 
 
 def _extract_eta(text: str) -> Optional[int]:
-    m = re.search(r"\b(?:in|within|under)\s+(\d{1,3})\s*(?:min|mins|minutes)\b", text.lower())
+    m = re.search(r"\b(?:in|within|under|at most|less than|by)\s+(\d{1,3})\s*(?:min|mins|minutes)\b", text.lower())
     if m:
         return int(m.group(1))
     return None
@@ -183,12 +187,15 @@ def _extract_allergens(text: str) -> tuple[list[str], list[str]]:
     found: list[str] = []
     unsupported: list[str] = []
 
+    low = re.sub(r"\b(no|without|avoid|allergic to)\s+([a-z_]+)\s+(?:and|or)\s+([a-z_]+)", r"\1 \2, \1 \3", low)
     for word in UNSUPPORTED_ALLERGEN_WORDS:
         if re.search(rf"\b(no|without|allergic to|allergy to|avoid)\s+{word}\b", low) or re.search(rf"\b{word}\s+(?:free|allergy)\b", low):
             unsupported.append(word)
 
     for m in re.finditer(r"\b(?:no|without|allergic to|allergy to|avoid)\s+([a-z_ ]+?)(?:,|;|\.|\s+and\b|\s+under\b|\s+for\b|\s+please\b|$)", low):
         phrase = m.group(1).strip()
+        if not phrase:
+            continue
         for token in [phrase, phrase.split()[0]]:
             try:
                 norm = normalise_allergen(token)
@@ -220,6 +227,10 @@ def _extract_restaurant_name(text: str) -> Optional[str]:
 
 def _fix_typos(text: str) -> str:
     typos = [
+        (r"\bsprouts?\s+(?:chat|chaat)\b", "sprouts chaat"),
+        (r"\b(dosa|idli|biryani|paratha|roll|brownie|salad|vada|gulab jamun)s\b", r"\1"),
+        (r"\b(?:dosai|dhosa)\b", "dosa"),
+        (r"\b(?:non[ -]veg(?:etarian)?)\b", "nonveg"),
         (r"\b(?:weet|swet|sweeet+|sweets)\b", "sweet"),
         (r"\b(?:desserts|desert|dessrt|deserts)\b", "dessert"),
         (r"\bpsicy\b|\bspcy\b|\bspciy\b|\bspci\b", "spicy"),
@@ -280,25 +291,35 @@ def parse_intent(
     if pending_confirmation_token and re.match(r"^(?:yes|confirm|proceed|go ahead|place order)\b", low):
         return ParsedIntent(kind="clarify", raw_text=text, clarify_question="I haven’t placed the order. Send your change separately, or type ‘confirm’ to order the current preview.")
 
+    if re.fullmatch(r"(?:yes|confirm|proceed|place order|go ahead)[!. ]*", low):
+        return ParsedIntent(kind="clarify", raw_text=text, clarify_question="There is no active preview. Which dish should I prepare for review?")
+
     # Multi-turn swap: e.g. "swap the paneer for something less spicy"
-    if re.search(r"\b(?:swap|replace|change)\b", low) and re.search(r"\b(?:less\s+spicy|milder|mild|spicy|hotter|veg|jain)\b", low):
+    if re.search(r"\b(?:swap|replace|change|make it)\b", low) and re.search(r"\b(?:less\s+spicy|milder|mild|spicy|spicier|hotter|veg|jain)\b", low):
         target_spice = "mild" if re.search(r"\b(?:less spicy|milder|mild|not spicy)\b", low) else ("spicy" if re.search(r"\b(?:spicier|hotter|spicy)\b", low) else "mild")
         target_diet = "jain" if "jain" in low else ("veg" if re.search(r"\b(?:veg|vegetarian)\b", low) else None)
+        extra, unsupported = _extract_allergens(normalized_text)
         return ParsedIntent(
             kind="swap",
+            max_total_rupees=_extract_budget(normalized_text),
+            max_eta_minutes=_extract_eta(normalized_text),
+            extra_allergens=extra,
+            unsupported_allergens=unsupported,
             raw_text=text,
             spice=target_spice,
             diet=target_diet,
         )
 
     # Multi-turn quantity edit: e.g. "make it two" / "make it 3"
-    m_qty = re.search(r"\bmake\s+it\s+(two|three|four|five|\d+)\b", low)
+    m_qty = re.search(r"\b(?:make (?:that|it)|(?:change|set) (?:the )?quantity to)\s+(one|two|three|four|five|\d{1,4})\b", low)
     if m_qty:
-        word_map = {"two": 2, "three": 3, "four": 4, "five": 5}
+        word_map = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
         raw_q = m_qty.group(1)
         qty_val = word_map.get(raw_q) or max(1, int(raw_q))
         if last_dish_id:
-            return ParsedIntent(kind="modify_qty", raw_text=text, quantity=qty_val)
+            extra, unsupported = _extract_allergens(normalized_text)
+            return ParsedIntent(kind="modify_qty", extra_allergens=extra, unsupported_allergens=unsupported, raw_text=text, quantity=qty_val,
+                                max_total_rupees=_extract_budget(normalized_text), max_eta_minutes=_extract_eta(normalized_text))
         return ParsedIntent(
             kind="clarify",
             raw_text=text,
@@ -364,9 +385,12 @@ def parse_intent(
         r"\b(?:suggest(?:ions?)?|recommend(?:ations?)?|show me|options|what can i|what do you|"
         r"what should i|do you have|how much|browse|dikhao|batao)\b", low,
     ))
-    if (re.search(r"\b(?:something|anything|craving|in the mood for)\b", low)
+    if (re.search(r"\b(?:something|anything|craving|in the mood for|what about|how about|can you find)\b", low)
             and not re.search(r"\b(?:order|add|buy|place|get me)\b", low)):
         browsing = True
+    if not any([dish_query, cuisine, spice, diet, is_dessert, browsing, unsupported, extra_allergens, restaurant_name]):
+        if re.search(r"\b(?:eat|craving|food|meal|lunch|snack|breakfast|dinner)\b", low):
+            browsing = True
     if (re.search(r"\b(?:order|add)\b", low) and not browsing
             and not any([dish_query, cuisine, restaurant_name, is_dessert, diet, spice, unsupported, extra_allergens])):
         return ParsedIntent(kind="clarify", raw_text=text, language=lang,

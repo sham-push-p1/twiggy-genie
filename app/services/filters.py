@@ -2,7 +2,7 @@
 
 Never exposes restaurant.description.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy import select
@@ -42,6 +42,15 @@ def validate_allergens(allergens: Optional[Iterable[str]]) -> set[str]:
                 details={"allergen": raw},
             ) from exc
     return normalised
+
+
+def profile_constraints(profile, diet=None, allergens=None):
+    """An optional request may narrow, never relax, stored preferences."""
+    diets = ["nonveg", "eggetarian", "veg", "jain"]
+    requested = validate_diet(diet or "nonveg")
+    saved = validate_diet(profile.diet if profile else "nonveg")
+    forbidden = validate_allergens(allergens) | validate_allergens(profile.allergens if profile else [])
+    return max(requested, saved, key=diets.index), sorted(forbidden)
 
 
 def dish_matches_diet(dish: Dish, diet: str) -> bool:
@@ -138,6 +147,8 @@ def filter_dishes(
     spice: Optional[str] = None,
     max_price_paise: Optional[int] = None,
     search: Optional[str] = None,
+    user_id=None,
+    max_eta_minutes: Optional[int] = None,
     now: Optional[datetime] = None,
     enforce_hours: Optional[bool] = None,
 ) -> list[dict]:
@@ -180,8 +191,10 @@ def filter_dishes(
         stmt = stmt.where(Dish.name.ilike(pattern))
 
     should_enforce = enforce_hours_enabled() if enforce_hours is None else enforce_hours
-    current = now or datetime.now()
+    current = now or datetime.now(timezone.utc)
 
+    from app.services.geo import calculate_eta_minutes, resolve_delivery_point
+    destinations = {}
     results: list[dict] = []
     for dish in session.scalars(stmt):
         if should_enforce and not is_within_open_hours(dish.restaurant.open_hours, current):
@@ -196,5 +209,13 @@ def filter_dishes(
                 continue
         entry = safe_dish_summary(dish, list(dish_allergens))
         entry["restaurant"] = safe_restaurant_summary(dish.restaurant)
+        if user_id is not None or max_eta_minutes is not None:
+            city_key = dish.restaurant.city
+            if city_key not in destinations:
+                destinations[city_key] = resolve_delivery_point(session, user_id, dish.restaurant)[:2]
+            eta = calculate_eta_minutes(dish.prep_minutes, dish.restaurant, *destinations[city_key])
+            if max_eta_minutes is not None and eta > max_eta_minutes:
+                continue
+            entry["eta_minutes"] = eta
         results.append(entry)
     return results

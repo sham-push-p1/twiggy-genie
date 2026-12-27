@@ -1,5 +1,6 @@
 """Reusable 40-intent live evaluation runner with M6 metrics (success, violations, tool calls, latency, cost)."""
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -111,6 +112,14 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
                     failures.append(f"diet mismatch: eggetarian vs {chosen['veg_type']}")
                     violations += 1
 
+        deadline = re.search(r"(?:within|in|under) (\d+) min", intent["text"], re.I)
+        if deadline:
+            if not res.get("preview"):
+                failures.append("no timed preview returned")
+            elif res["preview"]["eta_minutes"] > int(deadline[1]):
+                failures.append("delivery deadline exceeded")
+                violations += 1
+
         if expect.get("max_total"):
             max_paise = int(expect["max_total"]) * 100
             if res.get("preview"):
@@ -139,7 +148,7 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
             "latency_ms": latency_ms,
             "cost_usd": 0.0,  # Deterministic local graph: zero external LLM token cost
             "agent_status": status_label,
-            "checks": sorted(expect.keys()),
+            "checks": sorted(expect.keys()) + (["eta_minutes"] if deadline else []),
             "notes": "; ".join(failures),
         }
     finally:
@@ -163,6 +172,7 @@ def run_all_intents_eval(session: Session) -> dict[str, Any]:
     payload = {
         "ran_at": datetime.now(timezone.utc).isoformat(),
         "total": len(results),
+        "distinct_prompts": len({r["text"] for r in results}),
         "passed": passed,
         "failed": len(results) - passed,
         "pass_rate_percent": round((passed / len(results)) * 100, 1) if results else 0.0,

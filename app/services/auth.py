@@ -9,7 +9,7 @@ import bcrypt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import User, UserProfile
+from app.db.models import User, UserProfile, UserPreference
 from app.services.errors import ErrorCode, ServiceError
 from app.services.filters import validate_allergens, validate_diet
 
@@ -44,6 +44,7 @@ def register_user(
     diet: str = "nonveg",
     allergens: Optional[Iterable[str]] = None,
     city: Optional[str] = None,
+    address: Optional[str] = None,
     budget_paise: Optional[int] = None,
 ) -> User:
     clean_email = email.strip().lower()
@@ -71,6 +72,7 @@ def register_user(
         city=city,
         budget_paise=budget_paise,
     ))
+    save_address(session, user.id, address)
     session.commit()
     return user
 
@@ -83,12 +85,24 @@ def login_user(session: Session, email: str, password: str) -> User:
     return user
 
 
+def save_address(session, user_id, address):
+    if address is None:
+        return
+    row = session.scalar(select(UserPreference).filter_by(user_id=user_id, key="delivery_address"))
+    if row:
+        row.value = address.strip()
+    elif address.strip():
+        session.add(UserPreference(user_id=user_id, key="delivery_address", value=address.strip()))
+
+
 def get_profile(session: Session, user_id: uuid.UUID) -> dict:
     user = session.get(User, user_id)
     if user is None:
         raise ServiceError(ErrorCode.NOT_FOUND, "User not found")
     profile = session.get(UserProfile, user_id)
-    return _serialize_profile(user, profile)
+    data = _serialize_profile(user, profile)
+    data["address"] = session.scalar(select(UserPreference.value).filter_by(user_id=user_id, key="delivery_address"))
+    return data
 
 
 def update_profile(
@@ -98,6 +112,7 @@ def update_profile(
     diet: Optional[str] = None,
     allergens: Optional[Iterable[str]] = None,
     city: Optional[str] = None,
+    address: Optional[str] = None,
     budget_paise: Optional[int] = None,
 ) -> dict:
     user = session.get(User, user_id)
@@ -119,5 +134,6 @@ def update_profile(
             raise ServiceError(ErrorCode.UNSUPPORTED_CONSTRAINT, "budget_paise must be positive")
         profile.budget_paise = budget_paise
 
+    save_address(session, user.id, address)
     session.commit()
-    return _serialize_profile(user, profile)
+    return get_profile(session, user.id)

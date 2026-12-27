@@ -73,6 +73,7 @@ def _load_cart_snapshot(
     profile = session.get(UserProfile, user_id)
     diet = profile.diet if profile else "nonveg"
     forbidden = list(profile.allergens) if profile and profile.allergens else []
+    forbidden.extend(session.info.get("extra_allergens", []))
     effective_budget = budget_paise if budget_paise is not None else (profile.budget_paise if profile else None)
 
     dish_ids = [item.dish_id for item in items]
@@ -104,12 +105,16 @@ def _load_cart_snapshot(
 
     bill = calculate_bill(subtotal)
     check_budget(bill.total_paise, effective_budget)
+    if profile:
+        check_budget(bill.total_paise, profile.budget_paise)
 
     snapshot_payload = {
         "user_id": str(user_id),
         "cart_id": str(cart.id),
         "cart_version": cart.version,
         "restaurant_id": restaurant.id,
+        "address": resolve_delivery_point(session, user_id, restaurant)[2],
+        "prep_minutes": max_prep,
         "items": snapshot_items,
         "bill": bill.to_dict(),
     }
@@ -149,10 +154,13 @@ def preview_order(
         expires_at=expires_at,
     )
     session.add(confirmation)
-    session.commit()
-
     dest_lat, dest_lng, addr_snap = resolve_delivery_point(session, user_id, restaurant)
     eta_minutes = calculate_eta_minutes(max_prep, restaurant, dest_lat, dest_lng)
+    limit = session.info.get("max_eta_minutes")
+    if limit and eta_minutes > limit:
+        session.rollback()
+        raise ServiceError(ErrorCode.UNSUPPORTED_CONSTRAINT, f"Cart ETA exceeds {limit} minutes. Your cart is unchanged.")
+    session.commit()
 
     return {
         "confirmation_id": raw_token,

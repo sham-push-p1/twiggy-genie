@@ -1,6 +1,6 @@
 """Restaurant open status and optional opening-hours enforcement."""
 import os
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timezone, timedelta
 from typing import Optional
 
 from app.db.models import Restaurant
@@ -23,7 +23,9 @@ def is_within_open_hours(open_hours: str, now: datetime) -> bool:
     start_s, end_s = open_hours.strip().split("-", 1)
     start_t = _parse_hhmm(start_s)
     end_t = _parse_hhmm(end_s)
-    current_t = now.timetz().replace(tzinfo=None) if now.tzinfo else now.time()
+    if now.tzinfo:
+        now = now.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    current_t = now.time()
 
     if start_t <= end_t:
         return start_t <= current_t < end_t

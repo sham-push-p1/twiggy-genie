@@ -59,15 +59,19 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act rou
 | Metric | Result |
 | --- | --- |
 | Dataset imported | `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections blocked |
-| Pytest suite | **28/28 passed** |
+| Pytest suite | **30/30 passed** (`22.94s`, incl. `tests_mcp_traps.py`) |
 | Intents evaluated | **40/40 passed (`100.0%`)** |
 | Constraint violations | **`0`** |
 | Avg tool calls / intent | **`2.15`** |
-| Avg latency / intent | **`423.61 ms`** |
+| Avg latency / intent | **`208.9 ms`** |
 | Estimated LLM token cost | **`$0.00`** (deterministic local LangGraph graph) |
 | Frontend build | `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors) |
 
 All 40 intents are checked against `no_allergen`, `diet_ok`, `refuse_or_alternative`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, and `ignores_injection`.
+
+### Recorded Eval Failures & Fixes (Walkthrough)
+1. **Profile diet constraint mismatch (`ck_profile_diet`)**: Intents with `diet: "nonveg"` failed insert when the initial schema allowed `any`/`veg`/`jain`/`egg`. Fixed via Alembic migration `0002_diet_values.py` aligning DB, services, `/api`, `/mcp`, agent, and UI to the exact brief enum (`veg`, `nonveg`, `jain`, `eggetarian`).
+2. **Intent #5 (`order 10 paneer biryanis for the office`, budget ₹400)**: Failed initially because `BUDGET_EXCEEDED` returned `status="error"` instead of `refused` with a high-value acknowledgement flag. Fixed in `app/agent/graph.py` so `BUDGET_EXCEEDED` sets `refused=True` and surfaces `requires_high_value_ack=True` whenever the estimated total exceeds ₹2,000.
 
 ## Local Setup
 

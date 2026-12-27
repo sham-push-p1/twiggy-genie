@@ -1313,6 +1313,23 @@ export default function HomePage() {
                     >
                       <div className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm ${m.role === "user" ? "bg-crimson-600 text-white" : darkMode ? "bg-obsidian-800 text-slate-100" : "bg-slate-100 text-slate-900"}`}>
                         <p className="leading-relaxed">{m.text}</p>
+                        {m.role === "genie" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                                window.speechSynthesis.cancel();
+                                const utter = new SpeechSynthesisUtterance(m.text);
+                                utter.lang = "en-IN";
+                                window.speechSynthesis.speak(utter);
+                              }
+                            }}
+                            className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium opacity-70 hover:opacity-100"
+                            aria-label="Read reply aloud"
+                          >
+                            🔊 Listen
+                          </button>
+                        )}
                         {m.meta?.decision_reasons && m.meta.decision_reasons.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {m.meta.decision_reasons.map((reason, rIdx) => (

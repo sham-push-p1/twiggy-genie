@@ -176,6 +176,8 @@ def list_restaurants(
     city: Optional[str] = Query(default=None),
     cuisine: Optional[str] = Query(default=None),
     open_only: bool = Query(default=False),
+    min_rating: Optional[float] = Query(default=None, ge=0, le=5),
+    price_band: Optional[int] = Query(default=None, ge=1, le=4),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     stmt = select(Restaurant)
@@ -185,6 +187,10 @@ def list_restaurants(
         stmt = stmt.where(Restaurant.cuisine == cuisine)
     if open_only:
         stmt = stmt.where(Restaurant.is_open.is_(True))
+    if min_rating is not None:
+        stmt = stmt.where(Restaurant.rating >= min_rating)
+    if price_band is not None:
+        stmt = stmt.where(Restaurant.price_band == price_band)
     stmt = stmt.order_by(Restaurant.rating.desc(), Restaurant.id.asc())
     return [safe_restaurant_summary(r) for r in db.scalars(stmt)]
 

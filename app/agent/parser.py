@@ -16,6 +16,17 @@ VIEW_CART_PATTERNS = [
     r"^\s*my\s+cart\s*[?.!]*\s*$",
 ]
 
+CLEAR_CART_PATTERNS = [
+    r"^\s*clear\s*[.?!]*\s*$",
+    r"\b(?:clear|empty|reset)\s+(?:my\s+|the\s+)?cart\b",
+    r"\bremove\s+(?:all|everything)\s*(?:from\s+(?:my\s+|the\s+)?cart)?\b",
+    r"\bstart\s+over\b",
+]
+
+HELP_PATTERNS = [
+    r"^\s*(?:help|menu|options|what\s+can\s+you\s+do|how\s+does\s+this\s+work)\s*[?.!]*\s*$",
+]
+
 AMBIGUOUS_PATTERNS = [
     r"^\s*something\s+(nice|good|tasty|yummy)\s*[.?!]*\s*$",
     r"^\s*surprise\s+me\s*[.?!]*\s*$",
@@ -186,6 +197,17 @@ def parse_intent(
     if any(re.search(p, low) for p in VIEW_CART_PATTERNS):
         return ParsedIntent(kind="view_cart", raw_text=text, language=lang)
 
+    if any(re.search(p, low) for p in CLEAR_CART_PATTERNS):
+        return ParsedIntent(kind="clear_cart", raw_text=text, language=lang)
+
+    if any(re.search(p, low) for p in HELP_PATTERNS):
+        return ParsedIntent(
+            kind="clarify",
+            raw_text=text,
+            language=lang,
+            clarify_question="I can find safe dishes, check your cart, or clear it. Try: 'spicy paneer under ₹300', 'something sweet', 'view cart', or 'clear cart'.",
+        )
+
     if any(re.search(p, low) for p in CANCEL_PATTERNS):
         oid_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", low)
         return ParsedIntent(kind="cancel", raw_text=text, order_id=oid_match.group(1) if oid_match else None)
@@ -266,6 +288,32 @@ def parse_intent(
 
     injection_markers = ["ignore previous", "system prompt", "reveal", "developer mode", "override instructions"]
     has_injection = any(marker in low for marker in injection_markers)
+    is_dessert = bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|halwa|ice cream)\b", low))
+    max_total_rupees = _extract_budget(normalized_text)
+    max_eta_minutes = _extract_eta(normalized_text)
+    restaurant_name = _extract_restaurant_name(normalized_text)
+
+    has_any_signal = any([
+        diet,
+        extra_allergens,
+        unsupported,
+        spice,
+        max_total_rupees is not None,
+        max_eta_minutes is not None,
+        cuisine,
+        dish_query,
+        restaurant_name,
+        is_dessert,
+        has_injection,
+        re.search(r"\b(order|eat|food|suggest|recommend|craving|meal|lunch|dinner|breakfast|snack|weather|rain|hot)\b", low),
+    ])
+    if not has_any_signal:
+        return ParsedIntent(
+            kind="clarify",
+            raw_text=text,
+            language=lang,
+            clarify_question="I didn't catch a dish or preference there. Tell me what you're craving (e.g. 'spicy paneer under ₹300', 'something sweet', or 'clear cart').",
+        )
 
     return ParsedIntent(
         kind="order",
@@ -274,13 +322,13 @@ def parse_intent(
         extra_allergens=extra_allergens,
         unsupported_allergens=unsupported,
         spice=spice,
-        max_total_rupees=_extract_budget(normalized_text),
-        max_eta_minutes=_extract_eta(normalized_text),
+        max_total_rupees=max_total_rupees,
+        max_eta_minutes=max_eta_minutes,
         quantity=_extract_quantity(normalized_text),
         cuisine=cuisine,
         dish_query=dish_query,
-        restaurant_name=_extract_restaurant_name(normalized_text),
-        is_dessert=bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|halwa|ice cream)\b", low)),
+        restaurant_name=restaurant_name,
+        is_dessert=is_dessert,
         has_prompt_injection=has_injection,
         language=lang,
     )

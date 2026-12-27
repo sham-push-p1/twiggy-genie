@@ -112,6 +112,8 @@ def _build_graph(tool_runner: ToolRunner):
             return "greeting"
         if parsed.kind == "view_cart":
             return "view_cart"
+        if parsed.kind == "clear_cart":
+            return "clear_cart"
         if parsed.kind == "clarify":
             return "clarify"
         if parsed.kind == "confirm":
@@ -156,6 +158,30 @@ def _build_graph(tool_runner: ToolRunner):
             "tool_calls": calls,
             "status": "ok",
             "reply": f"Your cart ({rest_name}) has: {summary}. Total: {total}.",
+        }
+
+    def node_clear_cart(state: GenieState) -> GenieState:
+        calls = list(state.get("tool_calls", []))
+        calls.append("view_cart")
+        cart_view = tool_runner("view_cart", {})
+        items = cart_view.get("items", [])
+        if not items:
+            return {
+                "tool_calls": calls,
+                "status": "ok",
+                "needs_confirmation": False,
+                "reply": "Your cart is already empty. What would you like to order?",
+            }
+        for item in items:
+            calls.append(TOOL_UPDATE_CART)
+            tool_runner(TOOL_UPDATE_CART, {"action": "remove", "dish_id": item["dish_id"]})
+        return {
+            "tool_calls": calls,
+            "status": "cart_cleared",
+            "needs_confirmation": False,
+            "requires_high_value_ack": False,
+            "preview": None,
+            "reply": f"Cleared {len(items)} item(s) from your cart. What would you like to order next?",
         }
 
     def node_modify_qty(state: GenieState) -> GenieState:
@@ -418,8 +444,8 @@ def _build_graph(tool_runner: ToolRunner):
             if conflicting_allergen:
                 break
 
-        # Find target restaurant if named
-        restaurant_id: Optional[str] = state.get("last_restaurant_id") if not parsed.restaurant_name else None
+        # Find target restaurant only if explicitly named (never trap fresh searches in last_restaurant_id)
+        restaurant_id: Optional[str] = None
         if parsed.restaurant_name:
             calls.append(TOOL_LIST_RESTAURANTS)
             rest_data = tool_runner(TOOL_LIST_RESTAURANTS, {"city": city, "open_only": True} if city else {"open_only": True})
@@ -758,6 +784,7 @@ def _build_graph(tool_runner: ToolRunner):
     graph.add_node("parse", node_parse)
     graph.add_node("greeting", node_greeting)
     graph.add_node("view_cart", node_view_cart)
+    graph.add_node("clear_cart", node_clear_cart)
     graph.add_node("clarify", node_clarify)
     graph.add_node("confirm", node_confirm)
     graph.add_node("modify_qty", node_modify_qty)
@@ -774,6 +801,7 @@ def _build_graph(tool_runner: ToolRunner):
         {
             "greeting": "greeting",
             "view_cart": "view_cart",
+            "clear_cart": "clear_cart",
             "clarify": "clarify",
             "confirm": "confirm",
             "modify_qty": "modify_qty",
@@ -784,7 +812,7 @@ def _build_graph(tool_runner: ToolRunner):
             "search": "search",
         },
     )
-    for terminal in ("greeting", "view_cart", "clarify", "confirm", "modify_qty", "swap", "cancel", "order_status", "refuse_unsupported", "search"):
+    for terminal in ("greeting", "view_cart", "clear_cart", "clarify", "confirm", "modify_qty", "swap", "cancel", "order_status", "refuse_unsupported", "search"):
         graph.add_edge(terminal, END)
 
     return graph.compile()

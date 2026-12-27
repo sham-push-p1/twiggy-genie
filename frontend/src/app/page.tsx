@@ -130,6 +130,7 @@ export default function HomePage() {
   const [allergenFilters, setAllergenFilters] = useState<string[]>([]);
   const [dishSearch, setDishSearch] = useState("");
   const [addedDishId, setAddedDishId] = useState<string | null>(null);
+  const [conflictDishId, setConflictDishId] = useState<string | null>(null);
   const [smartPicks, setSmartPicks] = useState<ContextualRecommendationsResponse | null>(null);
 
   // Cart & Order state
@@ -322,6 +323,7 @@ export default function HomePage() {
   // Clear transient error banner when switching tabs
   useEffect(() => {
     setError(null);
+    setConflictDishId(null);
   }, [tab]);
 
   // Escape key closes Why modal
@@ -452,6 +454,7 @@ export default function HomePage() {
   const handleAddToCart = async (dishId: string) => {
     if (!token) return;
     setError(null);
+    setConflictDishId(null);
     try {
       const updated = await api.addCartItem(token, dishId, 1);
       setCart(updated);
@@ -459,6 +462,29 @@ export default function HomePage() {
       setAddedDishId(dishId);
       setTimeout(() => setAddedDishId((cur) => (cur === dishId ? null : cur)), 900);
       showNotice("Added to cart");
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg.includes("ONE_RESTAURANT_ONLY")) {
+        setConflictDishId(dishId);
+      }
+      setError(msg);
+    }
+  };
+
+  const handleReplaceCartAndAdd = async () => {
+    if (!token || !conflictDishId) return;
+    setError(null);
+    try {
+      for (const item of cart?.items || []) {
+        await api.removeCartItem(token, item.dish_id);
+      }
+      const updated = await api.addCartItem(token, conflictDishId, 1);
+      setCart(updated);
+      setPreview(null);
+      setAddedDishId(conflictDishId);
+      setTimeout(() => setAddedDishId((cur) => (cur === conflictDishId ? null : cur)), 900);
+      setConflictDishId(null);
+      showNotice("Replaced cart & added item");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -586,9 +612,16 @@ export default function HomePage() {
       if (res.preview?.confirmation_token) {
         setPendingToken(res.preview.confirmation_token);
         setChatHvAck(false);
+      } else if (res.status === "cart_cleared") {
+        setPendingToken(null);
+        setChatHvAck(false);
+        setLastDishId(null);
+        setLastRestaurantId(null);
       } else if (res.order || res.status === "order_placed") {
         setPendingToken(null);
         setChatHvAck(false);
+        setLastDishId(null);
+        setLastRestaurantId(null);
         setOrders(await api.listOrders(token));
       }
       setCart(await api.getCart(token));
@@ -1069,7 +1102,19 @@ export default function HomePage() {
         </header>
 
         <main className="mx-auto max-w-7xl space-y-5 p-4 md:p-6">
-          {error && <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-400">{error}</div>}
+          {error && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-400">
+              <span>{error}</span>
+              {conflictDishId && (
+                <button
+                  onClick={handleReplaceCartAndAdd}
+                  className="tg-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold"
+                >
+                  Clear cart & add this item
+                </button>
+              )}
+            </div>
+          )}
           {notice && <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-400">{notice}</div>}
 
           {/* ===================== DISCOVER / RESTAURANT DETAIL ===================== */}

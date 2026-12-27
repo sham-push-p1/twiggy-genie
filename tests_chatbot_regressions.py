@@ -76,3 +76,42 @@ def test_sweet_request_and_cart_conflict_friendly_response():
             session.execute(delete(User).where(User.id == user.id))
             session.commit()
     engine.dispose()
+
+
+def test_clear_cart_and_non_food_messages_do_not_add_default_dish():
+    engine = create_engine(TEST_DB_URL)
+    tag = uuid.uuid4().hex[:6]
+    with Session(engine) as session:
+        user = User(email=f"clear-{tag}@example.com")
+        session.add(user)
+        session.flush()
+        session.add(UserProfile(user_id=user.id, diet="jain", allergens=[], city="Chennai"))
+        session.commit()
+        try:
+            # Non-food / help / unrecognized messages must NOT add a dish to the cart
+            h = run_genie(db=session, user=user, message="help", use_llm=False)
+            assert h["preview"] is None
+            assert h["status"] == "clarification_needed"
+
+            u = run_genie(db=session, user=user, message="asdfgh", use_llm=False)
+            assert u["preview"] is None
+            assert u["status"] == "clarification_needed"
+
+            # Add an item first
+            r1 = run_genie(db=session, user=user, message="order something spicy", use_llm=False)
+            assert r1["preview"] is not None
+
+            # "clear" must clear the cart instead of adding another dish!
+            c = run_genie(db=session, user=user, message="clear", use_llm=False)
+            assert c["status"] == "cart_cleared"
+            assert c["preview"] is None
+            assert "cleared" in c["reply"].lower()
+        finally:
+            session.rollback()
+            session.execute(delete(Order).where(Order.user_id == user.id))
+            session.execute(delete(OrderConfirmation).where(OrderConfirmation.user_id == user.id))
+            session.execute(delete(Cart).where(Cart.user_id == user.id))
+            session.execute(delete(UserProfile).where(UserProfile.user_id == user.id))
+            session.execute(delete(User).where(User.id == user.id))
+            session.commit()
+    engine.dispose()

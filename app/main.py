@@ -16,8 +16,11 @@ from app.mcp.server import mcp_router
 
 
 def _allowed_origins() -> list[str]:
-    raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-    return [o.strip() for o in raw.split(",") if o.strip()]
+    raw = os.environ.get(
+        "CORS_ORIGINS",
+        "https://twiggy-genie-nu-topaz.vercel.app,http://localhost:3000"
+    )
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
 
 
 def create_app() -> FastAPI:

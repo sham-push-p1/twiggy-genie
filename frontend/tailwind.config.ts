@@ -5,6 +5,10 @@ const config: Config = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
+        serif: ["Playfair Display", "Georgia", "Cambria", "Times New Roman", "serif"],
+      },
       colors: {
         obsidian: {
           950: "#09090d",
@@ -16,6 +20,7 @@ const config: Config = {
         crimson: {
           50: "#fff1f2",
           100: "#ffe4e6",
+          300: "#fda4af",
           400: "#fb7185",
           500: "#f43f5e",
           600: "#e11d48",
@@ -27,7 +32,7 @@ const config: Config = {
       },
       backgroundImage: {
         "crimson-hero": "linear-gradient(135deg, #e11d48 0%, #be123c 55%, #4c0519 100%)",
-        "obsidian-glow": "radial-gradient(ellipse at top, rgba(225,29,72,0.18), transparent 55%)",
+        "obsidian-glow": "radial-gradient(ellipse at top, rgba(225,29,72,0.16), transparent 55%)",
       },
     },
   },

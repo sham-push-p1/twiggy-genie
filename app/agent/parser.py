@@ -37,7 +37,7 @@ AMBIGUOUS_PATTERNS = [
 ]
 
 CONFIRM_PATTERNS = [
-    r"^\s*(yes|confirm|place\s+order|go\s+ahead|proceed|book\s+it)\b",
+    r"^\s*(?:yes|confirm|place\s+order|go\s+ahead|proceed|book\s+it)(?:[, ]+\s*(?:please|confirm|place (?:the )?order|go ahead))?[.! ]*$",
 ]
 
 CANCEL_PATTERNS = [
@@ -62,6 +62,53 @@ DISH_ALLERGEN_HINTS: dict[str, list[str]] = {
 }
 
 DISH_KEYWORDS = [
+    "aloo paratha",
+    "bhel puri",
+    "butter chicken",
+    "chettinad chicken",
+    "chicken kathi roll",
+    "chilli paneer",
+    "chocolate brownie",
+    "chole bhature",
+    "crab masala",
+    "dabeli",
+    "dal makhani",
+    "egg biryani",
+    "egg fried rice",
+    "fish fry",
+    "fruit custard",
+    "grilled chicken bowl",
+    "gulab jamun",
+    "hyderabadi chicken biryani",
+    "idli sambar",
+    "jeera rice",
+    "kadai paneer",
+    "kung pao chicken",
+    "lemon rice",
+    "masala dosa",
+    "medu vada",
+    "millet khichdi",
+    "mutton biryani",
+    "mysore masala dosa",
+    "paneer biryani",
+    "paneer butter masala",
+    "paneer tikka salad",
+    "pani puri",
+    "pav bhaji",
+    "peanut chikki",
+    "prawn curry",
+    "quinoa salad",
+    "rasmalai",
+    "rava upma",
+    "rogan josh",
+    "schezwan fried rice",
+    "sprouts chaat",
+    "vada pav",
+    "veg dum biryani",
+    "veg hakka noodles",
+    "veg manchurian",
+    "veg thali",
+    "chicken biryani", "dum biryani", "vada", "upma", "chole", "puri", "khichdi", "manchurian", "custard", "chikki", "mutton",
     "biryani", "curry", "fried rice", "rice", "paneer", "chicken", "prawn", "egg",
     "dosa", "idli", "dal", "naan", "roti", "noodles", "pasta", "pizza", "burger",
     "dessert", "gulab", "brownie", "ice cream", "kheer", "cake", "halwa", "sweet",
@@ -69,7 +116,7 @@ DISH_KEYWORDS = [
 ]
 
 CUISINE_KEYWORDS = [
-    "chinese", "indian", "north indian", "south indian", "italian", "thai",
+    "chinese", "north indian", "south indian", "indian", "street food", "healthy", "seafood", "italian", "thai",
     "continental", "mexican", "mughlai", "bakery", "desserts", "biryani",
 ]
 
@@ -90,6 +137,7 @@ class ParsedIntent:
     cuisine: Optional[str] = None
     dish_query: Optional[str] = None
     restaurant_name: Optional[str] = None
+    browsing: bool = False
     is_dessert: bool = False
     has_prompt_injection: bool = False
     clarify_question: Optional[str] = None
@@ -113,7 +161,7 @@ def _extract_quantity(text: str) -> int:
 
 
 def _extract_budget(text: str) -> Optional[int]:
-    m = re.search(r"\b(?:under|below|max|within|budget)\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})\b", text.lower())
+    m = re.search(r"\b(?:under|below|max|within|up to|less than|budget(?: of| is)?)\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})\b(?!\s*(?:min(?:ute)?s?|hours?)\b)", text.lower())
     if m:
         return int(m.group(1))
     return None
@@ -197,6 +245,10 @@ def parse_intent(
     if any(re.search(p, low) for p in VIEW_CART_PATTERNS):
         return ParsedIntent(kind="view_cart", raw_text=text, language=lang)
 
+    if re.search(r"\b(?:don[\x27\u2019]t|do not|never|how (?:can|do) i)\s+(?:clear|empty|reset|cancel|order|add|place|remove|confirm)\b", low):
+        return ParsedIntent(kind="clarify", raw_text=text, language=lang,
+                            clarify_question="I left your cart and orders unchanged. Would you like to view your cart or see suggestions?")
+
     if any(re.search(p, low) for p in CLEAR_CART_PATTERNS):
         return ParsedIntent(kind="clear_cart", raw_text=text, language=lang)
 
@@ -219,9 +271,12 @@ def parse_intent(
     if pending_confirmation_token and any(re.search(p, low) for p in CONFIRM_PATTERNS):
         return ParsedIntent(kind="confirm", raw_text=text)
 
+    if pending_confirmation_token and re.match(r"^(?:yes|confirm|proceed|go ahead|place order)\b", low):
+        return ParsedIntent(kind="clarify", raw_text=text, clarify_question="I haven’t placed the order. Send your change separately, or type ‘confirm’ to order the current preview.")
+
     # Multi-turn swap: e.g. "swap the paneer for something less spicy"
     if re.search(r"\b(?:swap|replace|change)\b", low) and re.search(r"\b(?:less\s+spicy|milder|mild|spicy|hotter|veg|jain)\b", low):
-        target_spice = "spicy" if re.search(r"\b(?:more\s+spicy|spicier|hotter|spicy)\b", low) else "mild"
+        target_spice = "mild" if re.search(r"\b(?:less spicy|milder|mild|not spicy)\b", low) else ("spicy" if re.search(r"\b(?:spicier|hotter|spicy)\b", low) else "mild")
         target_diet = "jain" if "jain" in low else ("veg" if re.search(r"\b(?:veg|vegetarian)\b", low) else None)
         return ParsedIntent(
             kind="swap",
@@ -263,7 +318,9 @@ def parse_intent(
     extra_allergens, unsupported = _extract_allergens(normalized_text)
 
     spice: Optional[str] = None
-    if re.search(r"\b(?:spicy|hot|fiery)\b", low):
+    if re.search(r"\b(?:not(?: too)?|less|non|no)[ -]spicy\b|\b(?:low|no) spice\b", low):
+        spice = "mild"
+    elif re.search(r"\b(?:spicy|hot|fiery)\b", low):
         spice = "spicy"
     elif re.search(r"\b(?:mild|light|not spicy)\b", low):
         spice = "mild"
@@ -275,10 +332,12 @@ def parse_intent(
             break
 
     dish_query: Optional[str] = None
-    for kw in DISH_KEYWORDS:
+    for kw in sorted(DISH_KEYWORDS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(kw)}\b", low):
             dish_query = kw
             break
+    if dish_query in {"dessert", "sweet"}:
+        dish_query = None
     if dish_query == "biryani" and "paneer" in low:
         dish_query = "paneer biryani"
     elif dish_query == "biryani" and "chicken" in low:
@@ -293,7 +352,17 @@ def parse_intent(
     max_eta_minutes = _extract_eta(normalized_text)
     restaurant_name = _extract_restaurant_name(normalized_text)
 
+    browsing = bool(re.search(
+        r"\b(?:suggest(?:ions?)?|recommend(?:ations?)?|show me|options|what can i|what do you|"
+        r"what should i|do you have|how much|browse|dikhao|batao)\b", low,
+    ))
+    if (re.search(r"\b(?:order|add)\b", low) and not browsing
+            and not any([dish_query, cuisine, restaurant_name, is_dessert, diet, spice, unsupported, extra_allergens])):
+        return ParsedIntent(kind="clarify", raw_text=text, language=lang,
+                            clarify_question="Which menu item should I look for? Try a dish name like masala dosa, or ask for suggestions.")
+
     has_any_signal = any([
+        browsing,
         diet,
         extra_allergens,
         unsupported,
@@ -328,6 +397,7 @@ def parse_intent(
         cuisine=cuisine,
         dish_query=dish_query,
         restaurant_name=restaurant_name,
+        browsing=browsing,
         is_dessert=is_dessert,
         has_prompt_injection=has_injection,
         language=lang,

@@ -65,9 +65,9 @@ const QUICK_PROMPTS = [
   "order something spicy under 300, no peanuts, I am vegetarian",
   "Mujhe spicy paneer biryani chahiye under 300, no peanut",
   "எனக்கு காரமான வெஜ் பிரியாணி வேண்டும், ₹300 க்குள்",
-  "I want prawn curry",
-  "no fish please",
-  "something nice",
+  "Suggest mild South Indian food under \u20b9300",
+  "Show me desserts",
+  "View my cart",
 ];
 
 type AppTab = "discover" | "chat" | "planner" | "shield" | "eval" | "orders" | "profile";
@@ -100,6 +100,29 @@ const browserStorage = {
     try { window.localStorage.removeItem(key); } catch { /* unavailable */ }
   },
 };
+
+function ChatReply({ message }: { message: ChatMessage }) {
+  const meta = message.meta;
+  const picks = meta?.status === "suggestions" ? meta.alternatives : [];
+  if (!picks?.length) return <p className="whitespace-pre-line leading-relaxed">{message.text}</p>;
+  return (
+    <div className="space-y-2">
+      <p className="font-semibold">Matching dishes</p>
+      {picks.map(dish => (
+        <div key={dish.id} className="flex items-center gap-3 rounded-xl border border-border-subtle p-2">
+          <Image src={getDishImage(dish.name, dish.restaurant?.cuisine)} width={64} height={56}
+            alt="" className="h-14 w-16 rounded-lg object-cover" />
+          <div>
+            <div className="font-semibold">{dish.name}</div>
+            <div className="text-xs opacity-80">{dish.restaurant?.name}</div>
+            <span className="font-semibold">{formatRupees(dish.price_paise)} each</span>
+          </div>
+        </div>
+      ))}
+      <p>Your cart is unchanged. Ask me to order a dish to review the total.</p>
+    </div>
+  );
+}
 
 export default function HomePage() {
   const reduced = useReducedMotion();
@@ -603,8 +626,16 @@ export default function HomePage() {
     }
   };
 
+  const chatLog = React.useRef<HTMLDivElement>(null);
+  const drawerLog = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const log of [chatLog.current, drawerLog.current]) {
+      if (log) log.scrollTop = log.scrollHeight;
+    }
+  }, [messages, chatTyping, tab, chatDrawerOpen]);
+
   const sendChatText = async (text: string) => {
-    if (!token || !text.trim()) return;
+    if (!token || chatTyping || !text.trim()) return;
     setChatInput("");
     setMessages((m) => [...m, { role: "user", text }]);
     setChatTyping(true);
@@ -1229,6 +1260,7 @@ export default function HomePage() {
                         const pulsed = addedDishId === d.id;
                         return (
                           <div key={d.id} className="tg-card overflow-hidden rounded-2xl p-3.5 space-y-2">
+                            <Image src={getDishImage(d.name, d.restaurant?.cuisine)} alt="" width={376} height={248} className="h-28 w-full rounded-xl object-cover" />
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="truncate font-semibold text-sm text-text-primary">{d.name}</div>
@@ -1533,7 +1565,7 @@ export default function HomePage() {
                   </div>
                   <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-400">● MCP Live</span>
                 </div>
-                <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                <div ref={chatLog} role="log" className="flex-1 space-y-3 overflow-y-auto p-4">
                   {messages.map((m, idx) => (
                     <motion.div
                       key={idx}
@@ -1547,7 +1579,7 @@ export default function HomePage() {
                             {m.meta.detected_language}
                           </span>
                         )}
-                        <p className="leading-relaxed">{m.text}</p>
+                        <ChatReply message={m} />
                         {m.role === "genie" && (
                           <button
                             type="button"
@@ -2029,7 +2061,7 @@ export default function HomePage() {
                       </button>
                     </div>
                   </div>
-                  <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-sm">
+                  <div ref={drawerLog} role="log" className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-sm">
                     {messages.map((m, idx) => (
                       <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                         <div
@@ -2039,7 +2071,7 @@ export default function HomePage() {
                               : "bg-elevated text-text-primary border border-border-subtle"
                           }`}
                         >
-                          <p>{m.text}</p>
+                          <ChatReply message={m} />
                           {m.meta?.preview && pendingToken === m.meta.preview.confirmation_token && (
                             <button
                               type="button"

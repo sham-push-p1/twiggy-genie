@@ -453,8 +453,12 @@ def _build_graph(tool_runner: ToolRunner):
                 r for r in rest_data.get("restaurants", [])
                 if parsed.restaurant_name.lower() in r["name"].lower()
             ]
-            if matches:
-                restaurant_id = matches[0]["id"]
+            if not matches:
+                return {
+                    "tool_calls": calls, "status": "refused", "refused": True,
+                    "reply": "I could not find that restaurant open in your city. Please check its name or try another restaurant.",
+                }
+            restaurant_id = matches[0]["id"]
 
         # Retrieve safe menu candidates via MCP tool
         menu_args: dict[str, Any] = {
@@ -467,7 +471,7 @@ def _build_graph(tool_runner: ToolRunner):
             menu_args["city"] = city
         if parsed.spice:
             menu_args["spice"] = parsed.spice
-        if parsed.dish_query and not conflicting_allergen and not parsed.is_dessert:
+        if parsed.dish_query and not conflicting_allergen:
             menu_args["search"] = parsed.dish_query
 
         calls.append(TOOL_GET_MENU)
@@ -557,14 +561,15 @@ def _build_graph(tool_runner: ToolRunner):
                 ),
             }
 
-        if not cuisine_dishes and parsed.dish_query:
-            calls.append(TOOL_GET_MENU)
-            fallback_args: dict[str, Any] = {"diet": diet, "allergens": allergens}
-            if city:
-                fallback_args["city"] = city
-            if parsed.spice:
-                fallback_args["spice"] = parsed.spice
-            cuisine_dishes = tool_runner(TOOL_GET_MENU, fallback_args).get("dishes", [])
+        if parsed.is_dessert and not parsed.dish_query:
+            cuisine_dishes = [d for d in cuisine_dishes if "dessert" in d["restaurant"]["cuisine"].lower()]
+        if not cuisine_dishes:
+            request = parsed.dish_query or ("dessert" if parsed.is_dessert else "dish")
+            return {
+                "tool_calls": calls, "status": "refused", "refused": True,
+                "needs_confirmation": False,
+                "reply": f"I couldn’t find a matching {request} with your filters. Your cart is unchanged. Would you like to try another dish?",
+            }
 
         # Apply budget constraint using exact billing formula (subtotal + 5% tax + Rs 25 delivery)
         budget_paise = (
@@ -572,22 +577,15 @@ def _build_graph(tool_runner: ToolRunner):
             if parsed.max_total_rupees is not None
             else state.get("budget_paise")
         )
-        if budget_paise is not None and parsed.quantity <= 1:
+        if parsed.browsing and budget_paise is None:
+            budget_paise = state.get("profile_budget_paise")
+        if budget_paise is not None and (parsed.quantity <= 1 or parsed.browsing or parsed.max_total_rupees is not None):
             budget_dishes = [
                 d for d in cuisine_dishes
                 if calculate_bill(d["price_paise"] * parsed.quantity).total_paise <= budget_paise
             ]
         else:
             budget_dishes = cuisine_dishes
-
-        if parsed.is_dessert:
-            dessert_matches = [
-                d for d in budget_dishes
-                if any(k in d["name"].lower() for k in ["gulab", "brownie", "cake", "kheer", "halwa", "ice", "sweet", "dessert", "payasam", "kulfi", "jalebi", "rasmalai", "pudding"])
-                or "dessert" in d["restaurant"]["cuisine"].lower()
-            ]
-            if dessert_matches:
-                budget_dishes = dessert_matches
 
         if not budget_dishes:
             cheapest = min(cuisine_dishes, key=lambda d: d["price_paise"]) if cuisine_dishes else None
@@ -625,6 +623,22 @@ def _build_graph(tool_runner: ToolRunner):
 
         # Pick best-rated safe dish (cheapest tie-break under tight budget)
         budget_dishes.sort(key=lambda d: (-d["rating"], d["price_paise"]))
+        if parsed.browsing:
+            picks = []
+            seen = set()
+            for dish in budget_dishes:
+                name = dish["name"].split(" (")[0]
+                if name not in seen:
+                    picks.append(dish)
+                    seen.add(name)
+                if len(picks) == 3:
+                    break
+            lines = [f"{d['name']} at {d['restaurant']['name']} — {_format_rupees(d['price_paise'])} each" for d in picks]
+            return {
+                "tool_calls": calls, "status": "suggestions", "alternatives": picks,
+                "needs_confirmation": False,
+                "reply": "\n".join(lines) + "\nYour cart is unchanged. Ask me to order a dish to review the total.",
+            }
         chosen = budget_dishes[0]
         alts = budget_dishes[1:4]
 

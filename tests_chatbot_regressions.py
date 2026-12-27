@@ -115,3 +115,38 @@ def test_clear_cart_and_non_food_messages_do_not_add_default_dish():
             session.execute(delete(User).where(User.id == user.id))
             session.commit()
     engine.dispose()
+
+def test_specific_dishes_and_constraints():
+    from app.agent.parser import parse_intent
+
+    intent = parse_intent("recommend not spicy paneer butter masala within 30 minutes")
+    assert parse_intent("order sushi").kind == "clarify"
+    assert parse_intent("do not clear my cart").kind == "clarify"
+    assert parse_intent("what should I eat?").browsing
+    assert intent.browsing and intent.dish_query == "paneer butter masala"
+    assert intent.spice == "mild" and intent.max_eta_minutes == 30
+    assert intent.max_total_rupees is None
+    assert parse_intent("south indian lunch").cuisine == "south indian"
+    assert parse_intent("swap for less spicy").spice == "mild"
+    assert parse_intent("yes, but change it", pending_confirmation_token="pending").kind == "clarify"
+    assert parse_intent("yes please", pending_confirmation_token="pending").kind == "confirm"
+
+
+def test_recommendations_and_unavailable_dishes_leave_cart_unchanged():
+    engine = create_engine(TEST_DB_URL)
+    with Session(engine) as session:
+        user = User(email=f"browse-{uuid.uuid4().hex}@example.com")
+        session.add(user)
+        session.flush()
+        session.add(UserProfile(user_id=user.id, diet="veg", allergens=[], city="Bengaluru"))
+        session.flush()
+        for prompt, expected in [("recommend dosa under 500", "suggestions"), ("order pizza", "refused")]:
+            res = run_genie(db=session, user=user, message=prompt, use_llm=False)
+            assert res["status"] == expected
+            assert not res["preview"] and not res["order"]
+            assert res["tool_calls"] == ["get_menu"]
+            if expected == "suggestions":
+                assert res["alternatives"]
+                assert all("dosa" in d["name"].lower() for d in res["alternatives"])
+        session.rollback()
+    engine.dispose()

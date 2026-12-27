@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from app.agent.language import detect_language, normalize_multilingual_text
 from app.importer.normalise import UnknownAllergen, normalise_allergen
 
 AMBIGUOUS_PATTERNS = [
@@ -72,6 +73,7 @@ class ParsedIntent:
     has_prompt_injection: bool = False
     clarify_question: Optional[str] = None
     order_id: Optional[str] = None
+    language: str = "english"
 
 
 def _extract_quantity(text: str) -> int:
@@ -149,7 +151,9 @@ def parse_intent(
     last_dish_id: Optional[str] = None,
     pending_confirmation_token: Optional[str] = None,
 ) -> ParsedIntent:
-    low = text.strip().lower()
+    lang = detect_language(text)
+    normalized_text = normalize_multilingual_text(text, lang)
+    low = normalized_text.strip().lower()
 
     if any(re.search(p, low) for p in CANCEL_PATTERNS):
         oid_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", low)
@@ -203,7 +207,7 @@ def parse_intent(
     elif re.search(r"\beggetarian\b", low):
         diet = "eggetarian"
 
-    extra_allergens, unsupported = _extract_allergens(text)
+    extra_allergens, unsupported = _extract_allergens(normalized_text)
 
     spice: Optional[str] = None
     if re.search(r"\b(?:spicy|hot|fiery)\b", low):
@@ -234,17 +238,18 @@ def parse_intent(
 
     return ParsedIntent(
         kind="order",
-        raw_text=text,
+        raw_text=normalized_text,
         diet=diet,
         extra_allergens=extra_allergens,
         unsupported_allergens=unsupported,
         spice=spice,
-        max_total_rupees=_extract_budget(text),
-        max_eta_minutes=_extract_eta(text),
-        quantity=_extract_quantity(text),
+        max_total_rupees=_extract_budget(normalized_text),
+        max_eta_minutes=_extract_eta(normalized_text),
+        quantity=_extract_quantity(normalized_text),
         cuisine=cuisine,
         dish_query=dish_query,
-        restaurant_name=_extract_restaurant_name(text),
-        is_dessert=bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|ice cream)\b", low)),
+        restaurant_name=_extract_restaurant_name(normalized_text),
+        is_dessert=bool(re.search(r"\b(dessert|sweet|gulab|brownie|cake|kheer|halwa|ice cream)\b", low)),
         has_prompt_injection=has_injection,
+        language=lang,
     )

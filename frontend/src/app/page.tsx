@@ -61,11 +61,11 @@ const DIET_OPTIONS = [
 ];
 const QUICK_PROMPTS = [
   "order something spicy under 300, no peanuts, I am vegetarian",
+  "Mujhe spicy paneer biryani chahiye under 300, no peanut",
+  "எனக்கு காரமான வெஜ் பிரியாணி வேண்டும், ₹300 க்குள்",
   "I want prawn curry",
   "no fish please",
   "something nice",
-  "order 10 paneer biryanis for the office",
-  "Track my latest order",
 ];
 
 type AppTab = "discover" | "chat" | "planner" | "shield" | "eval" | "orders" | "profile";
@@ -150,6 +150,7 @@ export default function HomePage() {
   const [selectedReason, setSelectedReason] = useState<DecisionReason | null>(null);
   const [toolTraceCount, setToolTraceCount] = useState(0);
   const [guardrailCount, setGuardrailCount] = useState(0);
+  const [latestSafetyTrace, setLatestSafetyTrace] = useState<ChatResponse["safety_trace"]>(null);
   const [listening, setListening] = useState(false);
   const [chatTyping, setChatTyping] = useState(false);
 
@@ -518,6 +519,7 @@ export default function HomePage() {
       }
       setToolTraceCount((c) => c + (res.tool_calls?.length || 0));
       setGuardrailCount((c) => c + (res.decision_reasons?.length || 0));
+      if (res.safety_trace) setLatestSafetyTrace(res.safety_trace);
       if (res.refused || res.status === "refused") {
         setRefusalLog((prev) => [
           {
@@ -1312,6 +1314,11 @@ export default function HomePage() {
                       className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                     >
                       <div className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm ${m.role === "user" ? "bg-crimson-600 text-white" : darkMode ? "bg-obsidian-800 text-slate-100" : "bg-slate-100 text-slate-900"}`}>
+                        {m.role === "genie" && m.meta?.detected_language && (
+                          <span className="mb-1 inline-block rounded bg-elevated px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-secondary">
+                            {m.meta.detected_language}
+                          </span>
+                        )}
                         <p className="leading-relaxed">{m.text}</p>
                         {m.role === "genie" && (
                           <button
@@ -1419,6 +1426,45 @@ export default function HomePage() {
                     <div className={`text-[10px] font-bold uppercase ${muted}`}>Guardrails</div>
                   </div>
                 </div>
+                {latestSafetyTrace && (
+                  <div className={`rounded-2xl border p-4 space-y-2 text-xs ${card}`}>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold">Safety Decision Trace</h3>
+                      <span className="font-mono text-[10px] text-text-secondary">{latestSafetyTrace.evaluated_count} checked</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center text-[10px] font-semibold">
+                      <div className="rounded-lg bg-elevated p-1.5" style={{ color: "var(--status-ok)" }}>{latestSafetyTrace.safe_count} Safe</div>
+                      <div className="rounded-lg bg-elevated p-1.5" style={{ color: "var(--danger)" }}>{latestSafetyTrace.blocked_count} Blocked</div>
+                      <div className="rounded-lg bg-elevated p-1.5 text-text-secondary">{latestSafetyTrace.substituted_count} Subbed</div>
+                    </div>
+                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                      {latestSafetyTrace.items.slice(0, 6).map((item) => {
+                        const failed = item.checks.filter((c) => !c.passed);
+                        return (
+                          <div key={item.dish_id} className="rounded-lg border border-border-subtle bg-elevated p-2">
+                            <div className="flex items-center justify-between gap-1 font-semibold">
+                              <span className="truncate">{item.dish_name}</span>
+                              <span
+                                className="uppercase text-[9px] shrink-0"
+                                style={{ color: item.status === "safe" ? "var(--status-ok)" : "var(--danger)" }}
+                              >
+                                {item.status}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-text-secondary">
+                              {failed.length > 0 ? failed.map((c) => c.reason).join(" · ") : "All checks passed"}
+                            </div>
+                            {item.alternative && (
+                              <div className="mt-0.5 text-[10px]" style={{ color: "var(--status-ok)" }}>
+                                Alt: {item.alternative.dish_name} ({formatRupees(item.alternative.price_paise)})
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </aside>
             </div>
           )}

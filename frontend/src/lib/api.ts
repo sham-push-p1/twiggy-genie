@@ -170,9 +170,34 @@ export interface UserProfile {
   budget_paise: number | null;
 }
 
+export interface SafetyTraceCheck {
+  rule: string;
+  passed: boolean;
+  reason: string;
+}
+
+export interface SafetyTraceItem {
+  dish_id: string;
+  dish_name: string;
+  restaurant_name: string;
+  price_paise: number;
+  status: "safe" | "blocked" | "substituted";
+  checks: SafetyTraceCheck[];
+  alternative: { dish_id: string; dish_name: string; price_paise: number; status: string } | null;
+}
+
+export interface SafetyTrace {
+  evaluated_count: number;
+  safe_count: number;
+  blocked_count: number;
+  substituted_count: number;
+  items: SafetyTraceItem[];
+}
+
 export interface ChatResponse {
   status: string;
   reply: string;
+  detected_language?: string;
   tool_calls: string[];
   needs_confirmation: boolean;
   requires_high_value_ack: boolean;
@@ -182,6 +207,7 @@ export interface ChatResponse {
   order: OrderView | null;
   alternatives: Dish[];
   decision_reasons?: DecisionReason[];
+  safety_trace?: SafetyTrace | null;
   error: { code: string; message: string } | null;
 }
 

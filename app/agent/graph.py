@@ -13,8 +13,10 @@ from typing import Any, Callable, Optional, TypedDict
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
+from app.agent.language import detect_language, localize_reply
 from app.agent.parser import DISH_ALLERGEN_HINTS, ParsedIntent, parse_intent
 from app.db.models import User, UserProfile
+from app.services.safety_trace import build_safety_trace
 from app.mcp.registry import (
     TOOL_CANCEL_ORDER,
     TOOL_GET_MENU,
@@ -755,9 +757,85 @@ def run_genie(
         }
     )
 
+    detected_lang = detect_language(message)
+    profile_diet = profile.diet if profile else "nonveg"
+    profile_allergens = list(profile.allergens) if profile and profile.allergens else []
+    profile_city = profile.city if profile else None
+
+    reply_text = result.get("reply", "")
+    parsed_obj = result.get("parsed")
+    if detected_lang != "english":
+        if result.get("clarifying_question"):
+            reply_text = localize_reply(detected_lang, reply_text, kind="clarify")
+        elif result.get("preview") and result.get("selected_dish"):
+            reply_text = localize_reply(
+                detected_lang,
+                reply_text,
+                kind="preview",
+                extra={
+                    "dish": result["selected_dish"]["name"],
+                    "restaurant": result["selected_dish"]["restaurant"]["name"],
+                    "total": _format_rupees(result["preview"]["bill"]["total_paise"]),
+                    "eta": result["preview"]["eta_minutes"],
+                },
+            )
+        elif result.get("order"):
+            reply_text = localize_reply(
+                detected_lang,
+                reply_text,
+                kind="order_placed",
+                extra={
+                    "order_id": result["order"]["order_id"],
+                    "total": _format_rupees(result["order"]["bill"]["total_paise"]),
+                },
+            )
+        elif result.get("error", {}).get("code") == "UNSUPPORTED_CONSTRAINT":
+            reply_text = localize_reply(
+                detected_lang,
+                reply_text,
+                kind="unsupported",
+                extra={"allergen": ", ".join(parsed_obj.unsupported_allergens) if parsed_obj else ""},
+            )
+        elif result.get("error", {}).get("code") == "ALLERGEN_CONFLICT":
+            alts = result.get("alternatives") or []
+            reply_text = localize_reply(
+                detected_lang,
+                reply_text,
+                kind="refuse_allergen",
+                extra={
+                    "allergen": ", ".join(profile_allergens),
+                    "alt": alts[0]["name"] if alts else "",
+                },
+            )
+
+    # Always attach real backend safety validation trace
+    eff_diet = _effective_diet(parsed_obj, profile_diet) if parsed_obj else profile_diet
+    eff_allergens = _effective_allergens(parsed_obj, profile_allergens) if parsed_obj else profile_allergens
+    eff_budget = (
+        parsed_obj.max_total_rupees * 100
+        if (parsed_obj and parsed_obj.max_total_rupees is not None)
+        else budget_paise
+    )
+    safety_trace = None
+    try:
+        safety_trace = build_safety_trace(
+            db,
+            city=profile_city,
+            restaurant_id=(result.get("selected_dish") or {}).get("restaurant_id") or last_restaurant_id,
+            diet=eff_diet,
+            allergens=[a for a in eff_allergens if a != "fish"],
+            budget_paise=eff_budget,
+            spice=parsed_obj.spice if parsed_obj else None,
+            quantity=parsed_obj.quantity if parsed_obj else 1,
+            alternative=result.get("selected_dish") or ((result.get("alternatives") or [None])[0]),
+        )
+    except Exception:
+        safety_trace = None
+
     return {
         "status": result.get("status", "ok"),
-        "reply": result.get("reply", ""),
+        "reply": reply_text,
+        "detected_language": detected_lang,
         "tool_calls": result.get("tool_calls", []),
         "needs_confirmation": bool(result.get("needs_confirmation", False)),
         "requires_high_value_ack": bool(result.get("requires_high_value_ack", False)),
@@ -768,5 +846,6 @@ def run_genie(
         "selected_dish": result.get("selected_dish"),
         "alternatives": result.get("alternatives", []),
         "decision_reasons": result.get("decision_reasons", []),
+        "safety_trace": safety_trace,
         "error": result.get("error"),
     }

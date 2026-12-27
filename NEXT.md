@@ -50,6 +50,12 @@
 - Updated `app/importer/load_dataset.py` to detect and log all 8 blocked prompt injections at import time (never printing raw description text).
 - Updated `README.md` with MCP elicitation limits note, 40/40 eval summary, deployment guide (backend + remote `/mcp` + Vercel frontend), and 2–3 minute judge demo script.
 
+## Frontend Redesign (Darwish Cafe-inspired polish + Twiggy Crimson/Obsidian)
+- Installed `framer-motion` and `lucide-react` inside `frontend/`.
+- Generated 6 original local editorial food photos in `frontend/public/images/` (`hero-feast.jpg`, `chinese.jpg`, `street-food.jpg`, `healthy.jpg`, `desserts.jpg`, `seafood.jpg`) with `CREDITS.md` and `next/image` AVIF/WebP optimisation (`frontend/src/lib/images.ts`).
+- Note: 3 additional generated image attempts (`south-indian`, `north-indian`, `biryani`) hit an image-generation quota limit (HTTP 429) and fall back cleanly to `hero-feast.jpg` (which depicts dosa, biryani, paneer curry, and naan).
+- Added editorial font pairing (`Playfair Display` + `Inter`), `DietSymbol`/`JainMark`/`SpiceIndicator` SVGs (`FoodIcons.tsx`), animated 5-stage `OrderTimeline.tsx`, 5-step `OnboardingWizard.tsx`, `CartDrawer.tsx` with budget progress bar & >₹2,000 warning, full-screen `OrderPreviewModal.tsx`, `RestaurantDetail.tsx`, expandable `ToolCallCard.tsx`, mobile bottom navigation bar, saved dark/light theme, and `prefers-reduced-motion` support (`MotionConfig`).
+
 ## Verification Status (all green)
 - Dataset importer: 120 restaurants, 3000 dishes accepted, 0 rejected (verified idempotent across 2 runs)
 - `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py tests_features.py -v`: **28 passed** (19.08s)

@@ -5,42 +5,50 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-base: #0B0A0E;
-  --bg-raised: #14121A;
-  --bg-elevated: #1D1A24;
-  --border-subtle: #2A2632;
-  --border-strong: #3D3646;
-  --text-primary: #F5F1EA;
-  --text-secondary: #B5ADBF;
-  --text-muted: #7D7589;
-  --accent: #E8364F;
-  --accent-hover: #F24A62;
-  --accent-soft: rgba(232, 54, 79, 0.12);
-  --accent-glow: rgba(232, 54, 79, 0.35);
-  --text-primary-on-accent: #FFF8F5;
-  --success: #3FBF8A;
-  --warning: #E9B44C;
-  --danger: #E5484D;
+  --bg-base: #0E1A1A;
+  --bg-raised: #152626;
+  --bg-elevated: #1C3130;
+  --border-subtle: #22393A;
+  --border-strong: #2F4D4E;
+  --text-primary: #F4EFE6;
+  --text-secondary: #A9BDB9;
+  --text-muted: #6F8A86;
+  --accent: #F2A93B;
+  --accent-hover: #FFBC5C;
+  --accent-soft: rgba(242, 169, 59, 0.12);
+  --accent-glow: rgba(242, 169, 59, 0.35);
+  --teal: #2FB8AC;
+  --teal-soft: rgba(47, 184, 172, 0.14);
+  --danger: #E5674D;
+  --text-on-accent: #1A1208;
+  /* Legacy aliases for existing components */
+  --text-primary-on-accent: #1A1208;
+  --success: #2FB8AC;
+  --warning: #F2A93B;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg-base: #FBF8F3;
+  --bg-base: #FAF6EE;
   --bg-raised: #FFFFFF;
-  --bg-elevated: #F3EEE6;
-  --border-subtle: #E8E1D5;
-  --border-strong: #D4CABA;
-  --text-primary: #1A1520;
-  --text-secondary: #4F4758;
-  --text-muted: #8A8194;
-  --accent: #C41E3A;
-  --accent-hover: #A8182F;
-  --accent-soft: rgba(196, 30, 58, 0.08);
-  --accent-glow: rgba(196, 30, 58, 0.25);
-  --text-primary-on-accent: #FFF8F5;
-  --success: #1F8A5F;
-  --warning: #B77A12;
-  --danger: #C22B31;
+  --bg-elevated: #F1EADC;
+  --border-subtle: #E6DCC9;
+  --border-strong: #CFC2A8;
+  --text-primary: #1A2624;
+  --text-secondary: #4A5C59;
+  --text-muted: #7A8A87;
+  --accent: #B9750F;
+  --accent-hover: #9A5F0A;
+  --accent-soft: rgba(185, 117, 15, 0.10);
+  --accent-glow: rgba(185, 117, 15, 0.25);
+  --teal: #17796F;
+  --teal-soft: rgba(23, 121, 111, 0.10);
+  --danger: #B5462E;
+  --text-on-accent: #FFFFFF;
+  /* Legacy aliases for existing components */
+  --text-primary-on-accent: #FFFFFF;
+  --success: #17796F;
+  --warning: #B9750F;
 }
 
 @layer base {
@@ -127,7 +135,7 @@
 
   .tg-btn-primary {
     background-color: var(--accent);
-    color: var(--text-primary-on-accent);
+    color: var(--text-on-accent);
     transition: background-color 160ms ease, transform 160ms ease;
   }
 

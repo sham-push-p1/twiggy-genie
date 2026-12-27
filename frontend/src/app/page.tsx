@@ -692,10 +692,10 @@ export default function HomePage() {
                   </div>
                   <div className="flex flex-wrap gap-2.5 pt-2">
                     {[
-                      { label: "120 Restaurants", color: "var(--success)" },
-                      { label: "3,000 Dishes", color: "var(--success)" },
-                      { label: "8/8 Injections Blocked", color: "var(--success)" },
-                      { label: "40/40 Intents Passing", color: "var(--success)" },
+                      { label: "120 Restaurants", color: "var(--teal)" },
+                      { label: "3,000 Dishes", color: "var(--teal)" },
+                      { label: "8/8 Injections Blocked", color: "var(--danger)" },
+                      { label: "40/40 Intents Passing", color: "var(--teal)" },
                     ].map((badge) => (
                       <span
                         key={badge.label}

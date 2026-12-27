@@ -12,6 +12,8 @@ GREETING_PATTERNS = [
 ]
 
 VIEW_CART_PATTERNS = [
+    r"^(?:please )?(?:show|read|check|view|open|list)(?: me)? (?:my |the )?(?:bag|basket|order summary)(?: please)?[?!. ]*$",
+    r"^(?:my )?(?:bag|basket|shopping cart|current basket|bag total)[?!. ]*$",
     r"^(?:currently|current|right now|now)\s+(?:my\s+)?cart[?.! ]*$",
     r"\b(?:cart|basket)\s+(?:right now|currently|status|balance|details|now)\b",
     r"\b(?:what|which|show|list|read|tell me|how many)\b.*\b(?:cart|basket)\b",
@@ -176,7 +178,7 @@ def _extract_budget(text: str) -> Optional[int]:
 
 
 def _extract_eta(text: str) -> Optional[int]:
-    m = re.search(r"\b(?:in|within|under|at most|less than|by)\s+(\d{1,3})\s*(?:min|mins|minutes)\b", text.lower())
+    m = re.search(r"\b(?:in|within|under|at most|less than|by)\s+(\d{1,3})\s*min(?:ute)?s?\b", text.lower())
     if m:
         return int(m.group(1))
     return None
@@ -227,6 +229,13 @@ def _extract_restaurant_name(text: str) -> Optional[str]:
 
 def _fix_typos(text: str) -> str:
     typos = [
+        (r"\b(?:spicey|spicie|spicyy)\b", "spicy"),
+        (r"\b(?:khichadi|khichri|kichdi|khicdi)\b", "khichdi"),
+        (r"\b(?:idly|idlis)\b", "idli"),
+        (r"\b(?:paani puri|panipuri|golgappas?)\b", "pani puri"),
+        (r"\b(?:pav bhajji|paav bhaji|pav bhajee)\b", "pav bhaji"),
+        (r"\bveggie\b", "vegetarian"),
+        (r"\b(?:less than|no more than|not more than|at most)\b", "under"),
         (r"\bsprouts?\s+(?:chat|chaat)\b", "sprouts chaat"),
         (r"\b(dosa|idli|biryani|paratha|roll|brownie|salad|vada|gulab jamun)s\b", r"\1"),
         (r"\b(?:dosai|dhosa)\b", "dosa"),
@@ -259,6 +268,12 @@ def parse_intent(
     if any(re.search(p, low) for p in GREETING_PATTERNS):
         return ParsedIntent(kind="greeting", raw_text=text, language=lang)
 
+    if re.search(r"\b(?:do not|don['’]t|never|please don['’]t)\s+(?:order|add|buy|place|remove|clear|cancel|confirm|swap|change|get|make)\b", low):
+        return ParsedIntent(kind="clarify", raw_text=text, language=lang,
+                            clarify_question="Nothing changed. Would you like to see your cart or browse dishes?")
+    if re.fullmatch(r"(?:no|no thanks|stop|not now|never mind|nevermind|cancel|nope|hold on|wait)[.! ]*", low):
+        return ParsedIntent(kind="clarify", raw_text=text, language=lang,
+                            clarify_question="I left your cart unchanged. Would you like to keep browsing?")
     if any(re.search(p, low) for p in VIEW_CART_PATTERNS):
         return ParsedIntent(kind="view_cart", raw_text=text, language=lang)
 
@@ -330,7 +345,7 @@ def parse_intent(
         q = (
             "Which dish would you like to order two of?"
             if "make it" in low
-            else "Could you tell me what cuisine, dish, spice level, and budget you'd like?"
+            else "Would you prefer something mild, spicy or sweet?"
         )
         return ParsedIntent(kind="clarify", raw_text=text, clarify_question=q)
 
@@ -385,12 +400,19 @@ def parse_intent(
         r"\b(?:suggest(?:ions?)?|recommend(?:ations?)?|show me|options|what can i|what do you|"
         r"what should i|do you have|how much|browse|dikhao|batao)\b", low,
     ))
-    if (re.search(r"\b(?:something|anything|craving|in the mood for|what about|how about|can you find)\b", low)
+    if (re.search(r"\b(?:something|anything|craving|in the mood for|what about|how about|can you find|looking for|feel like|any ideas|any suggestions|any recommendations|can i see|which dishes|what dishes|what are|what is available|let me see)\b", low)
             and not re.search(r"\b(?:order|add|buy|place|get me)\b", low)):
         browsing = True
+    if re.search(r"\b(?:what|where|which|how|why|is there|can i see|are there|do you sell|tell me about)\b", low) and any((dish_query, cuisine, spice, diet, is_dessert)):
+        browsing = True
+    if re.search(r"\b(?:first|second|third|1st|2nd|3rd) (?:one|option|dish)\b", low) and not dish_query:
+        return ParsedIntent(kind="clarify", raw_text=text,
+                            clarify_question="Which dish and preferences should I use? I haven't changed the cart.")
     if not any([dish_query, cuisine, spice, diet, is_dessert, browsing, unsupported, extra_allergens, restaurant_name]):
         if re.search(r"\b(?:eat|craving|food|meal|lunch|snack|breakfast|dinner)\b", low):
             browsing = True
+    if not any((dish_query, cuisine, restaurant_name, is_dessert, spice, diet)) and not re.search(r"\b(?:order|add)\b", low):
+        browsing = browsing or bool(max_total_rupees or max_eta_minutes or extra_allergens)
     if (re.search(r"\b(?:order|add)\b", low) and not browsing
             and not any([dish_query, cuisine, restaurant_name, is_dessert, diet, spice, unsupported, extra_allergens])):
         return ParsedIntent(kind="clarify", raw_text=text, language=lang,

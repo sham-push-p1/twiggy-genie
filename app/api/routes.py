@@ -186,6 +186,8 @@ def edit_profile(
 def list_restaurants(
     city: Optional[str] = Query(default=None),
     cuisine: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None, max_length=80),
+    allergens: Optional[list[str]] = Query(default=None),
     open_only: bool = Query(default=False),
     diet: Optional[str] = Query(default=None),
     max_price_paise: Optional[int] = Query(default=None, gt=0),
@@ -205,10 +207,14 @@ def list_restaurants(
         stmt = stmt.where(Restaurant.rating >= min_rating)
     if price_band is not None:
         stmt = stmt.where(Restaurant.price_band == price_band)
-    if diet or max_price_paise or max_eta_minutes:
-        available = filter_dishes(db, city=city, diet=diet or "nonveg",
+    query = (q or "").strip().casefold()
+    if diet or allergens or max_price_paise or max_eta_minutes or query:
+        available = filter_dishes(db, city=city, diet=diet or "nonveg", allergens=allergens,
                                   max_eta_minutes=max_eta_minutes, max_price_paise=max_price_paise)
-        stmt = stmt.where(Restaurant.id.in_({d["restaurant_id"] for d in available}))
+        ids = {d["restaurant_id"] for d in available if not query or any(
+            query in field.casefold() for field in (d["name"], d["restaurant"]["name"], d["restaurant"]["cuisine"])
+        )}
+        stmt = stmt.where(Restaurant.id.in_(ids))
     stmt = stmt.order_by(Restaurant.rating.desc(), Restaurant.id.asc())
     return [safe_restaurant_summary(r) for r in db.scalars(stmt)]
 

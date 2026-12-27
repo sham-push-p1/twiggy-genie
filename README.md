@@ -74,11 +74,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act rou
 | Metric | Result |
 | --- | --- |
 | Dataset imported | `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections blocked |
-| Pytest suite | **51/51 passed** (`24.17s`, incl. `tests_mcp_traps.py`) |
+| Pytest suite | **101/101 passed** (`33.80s`, incl. `tests_mcp_traps.py`) |
 | Intents evaluated | **40/40 passed (`100.0%`)** |
 | Constraint violations | **`0`** |
 | Avg tool calls / intent | **`1.82`** |
-| Avg latency / intent | **`141.97 ms`** |
+| Avg latency / intent | **`137.13 ms`** |
 | Estimated LLM token cost | **`$0.00`** (deterministic local LangGraph graph) |
 | Frontend build | `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors) |
 
@@ -147,6 +147,12 @@ Deploy `frontend/` with:
 
 ### Limits of the Confirmation Design for External MCP Clients
 The confirmation gate enforces *integrity* on the server (single-use, 10-minute expiry, owner check, cart-version binding, snapshot hash, `SELECT ... FOR UPDATE`, and high-value acknowledgement above ₹2,000). However, because a Bearer-authenticated external MCP client receives the `confirmation_token` from `preview_order`, **the server cannot cryptographically prove a human agreed** — a misbehaving external client could call `place_order` directly with that token. Client applications are responsible for presenting the preview and asking for approval. Stronger guarantees against untrusted clients require out-of-band approval (e.g., signing the confirmation inside the trusted web UI session or user-side push/OTP approval that the MCP client never sees).
+
+## Submission evidence
+
+See [the walkthrough and MCP Inspector checks](WALKTHROUGH.md) for the client configuration, recorded results and demo steps.
+
+The 50 additional journeys in tests_conversation_50.py run against isolated PostgreSQL transactions. They cover cart language, ambiguous or negative confirmation, spelling variants, suggestion references, price and ETA comparisons, unavailable dishes and constraint handling. Run them with `python -m pytest -q tests_conversation_50.py` on the seeded test database. They are included in the 101-test total and kept separate from the original 40-case score.
 
 ## Additional demo flows
 

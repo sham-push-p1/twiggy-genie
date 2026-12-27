@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Discovery, useDiscovery, Celebration, Favourites, MenuPicks, SaveHeart } from "@/components/Discovery";
 import { invitedBasket, SharedBasket } from "@/components/SharedBasket";
 import { sendStream, watchOrders } from "@/lib/streams";
+import { EvaluationCharts } from "@/components/EvaluationCharts";
 import Image from "next/image";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import {
@@ -104,27 +105,49 @@ const browserStorage = {
   },
 };
 
-function ChatReply({ message }: { message: ChatMessage }) {
+function ChatReply({ message, active, send, manage, dismiss, cancel }: {
+  message: ChatMessage; active: boolean; send: (text: string) => void;
+  manage: () => void; dismiss: () => void; cancel?: () => void;
+}) {
   const meta = message.meta;
   const picks = meta?.status === "suggestions" ? meta.alternatives : [];
-  if (!picks?.length) return <p className="whitespace-pre-line leading-relaxed">{message.text}</p>;
-  return (
-    <div className="space-y-2">
-      <p className="font-semibold">Matching dishes</p>
-      {picks.map(dish => (
-        <div key={dish.id} className="flex items-center gap-3 rounded-xl border border-border-subtle p-2">
-          <Image src={getDishImage(dish.name, dish.restaurant?.cuisine)} width={64} height={56}
-            alt="" className="h-14 w-16 rounded-lg object-cover" />
-          <div>
-            <div className="font-semibold">{dish.name}</div>
-            <div className="text-xs opacity-80">{dish.restaurant?.name}</div>
-            <span className="font-semibold">{formatRupees(dish.price_paise)} each</span>
-          </div>
-        </div>
+  const label = meta?.comparison ? {
+    rating: "Highest rated", price_paise: "Lowest price", eta_minutes: "Quickest delivery",
+  }[meta.comparison] : "Matching dishes";
+  const actions = !meta ? [] : meta.preview ? ["Make it two", "Swap for something milder"]
+    : picks.length > 1 ? ["Cheapest one", "Fastest one", "Best rated"]
+    : meta.status === "order_placed" ? ["Track my order"]
+    : meta.clarifying_question || meta.refused ? ["Suggest mild dishes", "Show me something spicy", "View cart"]
+    : [];
+  const pill = "rounded-full border border-current/25 px-3 py-1.5 text-xs font-medium hover:bg-orange-500/15";
+  return <div className="space-y-2">
+    {!picks?.length ? <p className="whitespace-pre-line leading-relaxed">{message.text}</p> : <>
+      <p className="font-semibold">{label}</p>
+      {picks.map((dish, i) => (
+        <button type="button" key={dish.id} disabled={!active}
+          aria-label={"Add " + dish.name + " from " + dish.restaurant?.name + " and review"}
+          onClick={() => send("Order the " + ["first", "second", "third"][i] + " one")}
+          className="flex w-full items-center gap-3 rounded-xl border border-border-subtle p-2 text-left enabled:hover:border-orange-500 enabled:focus-visible:ring-2">
+          <Image src={getDishImage(dish.name, dish.restaurant?.cuisine)} width={64} height={64}
+            alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />
+          <span className="min-w-0">
+            <strong className="block">{dish.name}</strong>
+            <span className="block text-xs opacity-80">{dish.restaurant?.name} · ★ {dish.rating}</span>
+            <span className="text-xs">{formatRupees(dish.price_paise)} each{dish.eta_minutes ? " · " + dish.eta_minutes + " min" : ""}</span>
+            {active && <span className="block text-xs font-bold text-orange-600 dark:text-orange-400">+ Add &amp; review</span>}
+          </span>
+        </button>
       ))}
-      <p>Your cart is unchanged. Say “order the first one” or name a dish to see the total.</p>
-    </div>
-  );
+      {active && <p className="text-xs">Select a dish to see the total before confirming.</p>}
+    </>}
+    {active && <div className="flex flex-wrap gap-1.5">
+      {actions.map(text => <button type="button" className={pill} key={text} onClick={() => send(text)}>{text}</button>)}
+      {(meta?.preview || meta?.status === "cart_conflict" || meta?.tool_calls?.includes("view_cart")) &&
+        <button type="button" className={pill} onClick={manage}>Edit or remove items</button>}
+      {cancel && <button type="button" className={pill} onClick={cancel}>Cancel order</button>}
+      {meta?.preview && <button type="button" className={pill} onClick={dismiss}>Dismiss preview</button>}
+    </div>}
+  </div>;
 }
 
 export default function HomePage() {
@@ -160,6 +183,11 @@ export default function HomePage() {
   // Discover / Menu
   const [cityFilter, setCityFilter] = useState("Bengaluru");
   const [cuisineFilter, setCuisineFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [rating, setRating] = useState(0);
+  const [priceCap, setPriceCap] = useState(0);
+  const [etaCap, setEtaCap] = useState(0);
+  const filtering = Boolean(query.trim() || rating || priceCap || etaCap);
   const [openOnly, setOpenOnly] = useState(true);
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [featuredRestaurants, setFeaturedRestaurants] = useState<Restaurant[]>([]);
@@ -230,7 +258,6 @@ export default function HomePage() {
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     const savedTok = browserStorage.getItem("tg_token");
     if (savedTok) setToken(savedTok);
-    browserStorage.removeItem("tg_address");
   }, []);
 
   const toggleTheme = () => {
@@ -286,25 +313,6 @@ export default function HomePage() {
     api.getLatestEval().then((e) => { if (e.ran_at) setEvalData(e); }).catch(() => {});
   }, [token]);
 
-  // Restaurants list
-  useEffect(() => {
-    setLoadingRestaurants(true);
-    api
-      .listRestaurants({ city: cityFilter || undefined, open_only: openOnly })
-      .then((list) => {
-        const filtered = cuisineFilter
-          ? list.filter((r) => r.cuisine.toLowerCase().includes(cuisineFilter.toLowerCase()))
-          : list;
-        setRestaurants(filtered);
-        if (filtered.length > 0 && (!selectedRestaurant || !filtered.some((r) => r.id === selectedRestaurant.id))) {
-          setSelectedRestaurant(filtered[0]);
-        }
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoadingRestaurants(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cityFilter, openOnly, cuisineFilter]);
-
   // Dishes for selected / detail restaurant
   const activeRestForMenu = detailRestaurant || selectedRestaurant;
   const allowedDietOptions = useMemo(() => {
@@ -322,6 +330,28 @@ export default function HomePage() {
   const effectiveAllergenFilters = useMemo(() => {
     return Array.from(new Set([...(profile?.allergens || []), ...allergenFilters]));
   }, [profile?.allergens, allergenFilters]);
+
+  useEffect(() => {
+    if (!token || !profile) return;
+    let active = true;
+    setLoadingRestaurants(true);
+    const timer = setTimeout(() => {
+      api.listRestaurants({
+        city: cityFilter, open_only: openOnly, q: query.trim(), min_rating: rating,
+        max_price_paise: priceCap * 100, max_eta_minutes: etaCap,
+        diet: filtering || openOnly ? effectiveDietFilter : undefined,
+        allergens: filtering || openOnly ? effectiveAllergenFilters : undefined,
+      }).then(list => {
+        if (!active) return;
+        const matches = cuisineFilter ? list.filter(r => r.cuisine === cuisineFilter) : list;
+        setRestaurants(matches);
+        setSelectedRestaurant(prev => matches.find(r => r.id === prev?.id) || matches[0] || null);
+      }).catch(e => { if (active) setError(e.message); })
+        .finally(() => { if (active) setLoadingRestaurants(false); });
+    }, query ? 240 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [token, profile, cityFilter, openOnly, cuisineFilter, query, rating, priceCap, etaCap,
+      filtering, effectiveDietFilter, effectiveAllergenFilters]);
 
   const visibleDishes = useMemo(() => {
     return dishes.filter((d) => {
@@ -347,17 +377,22 @@ export default function HomePage() {
         diet: effectiveDietFilter,
         allergens: effectiveAllergenFilters,
         spice: spiceFilter || undefined,
-        search: dishSearch || undefined,
+        search: dishSearch || ([activeRestForMenu.name, activeRestForMenu.cuisine].some(
+          value => value.toLowerCase().includes(query.trim().toLowerCase())) ? undefined : query.trim()),
+        max_price_paise: priceCap * 100,
+        max_eta_minutes: etaCap,
       })
       .then(list => { if (current) setDishes(list); })
       .catch((e) => { if (current) setError(e.message); })
       .finally(() => { if (current) setMenuLoading(false); });
     return () => { current = false; };
-  }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch]);
+  }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch, query, priceCap, etaCap]);
 
   // Contextual weather & time-of-day safe picks
   useEffect(() => {
     if (!token || !profile) return;
+    let active = true;
+    setSmartPicks(null);
     api
       .getContextualRecommendations({
         city: cityFilter || profile.city || "Bengaluru",
@@ -366,8 +401,9 @@ export default function HomePage() {
         max_price_paise: profile.budget_paise || undefined,
         limit: 4,
       })
-      .then(setSmartPicks)
+      .then(data => { if (active) setSmartPicks(data); })
       .catch(() => {});
+    return () => { active = false; };
   }, [token, profile, cityFilter, effectiveDietFilter, effectiveAllergenFilters]);
 
   // Clear transient error banner when switching tabs
@@ -525,6 +561,8 @@ export default function HomePage() {
     setOrders([]);
     setCelebration(0);
     setDishSearch("");
+    setSmartPicks(null); setRestaurants([]); setSelectedRestaurant(null);
+    setQuery(""); setRating(0); setPriceCap(0); setEtaCap(0);
     setDetailRestaurant(null);
     setPublicView("landing");
   };
@@ -536,6 +574,7 @@ export default function HomePage() {
     try {
       const updated = await api.addCartItem(token, dishId, 1);
       setCart(updated);
+      setPendingToken(null);
       setPreview(null);
       setAddedDishId(dishId);
       setTimeout(() => setAddedDishId((cur) => (cur === dishId ? null : cur)), 900);
@@ -558,6 +597,7 @@ export default function HomePage() {
       }
       const updated = await api.addCartItem(token, conflictDishId, 1);
       setCart(updated);
+      setPendingToken(null);
       setPreview(null);
       setAddedDishId(conflictDishId);
       setTimeout(() => setAddedDishId((cur) => (cur === conflictDishId ? null : cur)), 900);
@@ -576,6 +616,7 @@ export default function HomePage() {
         ? await api.removeCartItem(token, dishId)
         : await api.updateCartItem(token, dishId, qty);
       setCart(updated);
+      setPendingToken(null);
       setPreview(null);
     } catch (err) {
       setError((err as Error).message);
@@ -665,6 +706,15 @@ export default function HomePage() {
       if (log) log.scrollTop = log.scrollHeight;
     }
   }, [messages, chatTyping, progress, tab, chatDrawerOpen]);
+
+  const lastResponse = [...messages].reverse().find(m => m.meta);
+  const renderReply = (message: ChatMessage) => <ChatReply message={message}
+    active={message === lastResponse && !chatTyping && (!message.meta?.preview ||
+      pendingToken === message.meta.preview.confirmation_token)}
+    cancel={message.meta?.order && orders.some(o => o.order_id === message.meta?.order?.order_id && ["PLACED","ACCEPTED"].includes(o.status))
+      ? () => { if (window.confirm("Cancel this order?")) handleCancelOrder(message.meta!.order!.order_id); } : undefined}
+    send={sendChatText} manage={() => { setChatDrawerOpen(false); setCartOpen(true); }}
+    dismiss={() => { setPendingToken(null); setChatHvAck(false); setPreview(null); showNotice("Preview dismissed. Cart kept."); }} />;
 
   const sendChatText = async (text: string) => {
     if (!token || chatTyping || !text.trim()) return;
@@ -1274,10 +1324,44 @@ export default function HomePage() {
                   </div>
                 </section>
 
+                <section aria-label="Find food" className="tg-card rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap gap-3 items-end text-xs">
+                    <label className="flex flex-col flex-1 min-w-[180px] gap-1 font-semibold">Search in {cityFilter}
+                      <input type="search" placeholder="Dish, restaurant or cuisine" maxLength={80} value={query}
+                        onChange={e => { setQuery(e.target.value); setDishSearch(""); }}
+                        className={`rounded-xl border px-3 py-2.5 ${inputCls}`} />
+                    </label>
+                    {[
+                      { title: "Restaurant rating", value: rating, change: setRating, choices: [3.5, 4, 4.5], label: (n: number) => n + "★ & up" },
+                      { title: "Dish price", value: priceCap, change: setPriceCap, choices: [150, 250, 350, 500], label: (n: number) => "Up to " + formatRupees(n * 100) },
+                      { title: "Estimated delivery", value: etaCap, change: setEtaCap, choices: [20, 30, 45, 60], label: (n: number) => "Within " + n + " min" },
+                    ].map(filter => <label key={filter.title} className="flex flex-col gap-1 font-semibold">
+                      {filter.title}
+                      <select value={filter.value} onChange={e => filter.change(Number(e.target.value))}
+                        className={`rounded-xl border px-3 py-2.5 ${inputCls}`}>
+                        <option value={0}>Any</option>
+                        {filter.choices.map(n => <option key={n} value={n}>{filter.label(n)}</option>)}
+                      </select>
+                    </label>)}
+                    <label className="flex flex-col gap-1 font-semibold">Diet
+                      <select value={effectiveDietFilter} disabled={allowedDietOptions.length === 1}
+                        onChange={e => setDietFilter(e.target.value)} className={`rounded-xl border px-3 py-2.5 ${inputCls}`}>
+                        {allowedDietOptions.map(d => <option key={d} value={d}>{d === "nonveg" ? "All diets" : d.toUpperCase()}</option>)}
+                      </select>
+                    </label>
+                    <button className="px-2 py-2.5 underline" onClick={() => {
+                      setQuery(""); setRating(0); setPriceCap(0); setEtaCap(0); setCuisineFilter("");
+                      setDishSearch(""); setDietFilter(profile?.diet || "nonveg"); setOpenOnly(true);
+                      setAllergenFilters(profile?.allergens || []); setSpiceFilter(""); setSpiceLevel(0);
+                    }}>Reset filters</button>
+                  </div>
+                  <p className="text-xs text-text-secondary" role="status">{loadingRestaurants ? "Finding matches…" :
+                    restaurants.length + " restaurants"} · Dish prices exclude tax and delivery.</p>
+                </section>
                 <Favourites restaurants={restaurants} open={r => { setDishSearch(""); setDetailRestaurant(r); }} />
 
                 {/* Weather & Time-of-Day Safe Picks */}
-                {smartPicks && smartPicks.dishes.length > 0 && (
+                {!filtering && !cuisineFilter && smartPicks && smartPicks.dishes.length > 0 && (
                   <section className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -1369,7 +1453,7 @@ export default function HomePage() {
                     </div>
                   ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                      {restaurants.slice(0, 12).map((r) => (
+                      {restaurants.map((r) => (
                         <article
                           key={r.id}
                           onClick={() => setDetailRestaurant(r)}
@@ -1621,7 +1705,7 @@ export default function HomePage() {
                             {m.meta.detected_language}
                           </span>
                         )}
-                        <ChatReply message={m} />
+                        {renderReply(m)}
                         {m.role === "genie" && (
                           <button
                             type="button"
@@ -1918,7 +2002,7 @@ export default function HomePage() {
               <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-5 ${card}`}>
                 <div>
                   <h2 className="font-serif text-2xl font-bold">40-Intent Evaluation Dashboard</h2>
-                  <p className={`text-xs ${muted}`}>M6 metrics across all 40 intents in <code>data/intents.json</code>.</p>
+                  <p className={`text-xs ${muted}`}>{evalData?.ran_at ? "Last run " + new Date(evalData.ran_at).toLocaleString() : "Run the supplied benchmark to see results."} · {evalData?.distinct_prompts || 13} distinct prompts · 40 supplied cases</p>
                 </div>
                 <button onClick={handleRunEval} disabled={evalRunning} className="rounded-xl bg-crimson-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-crimson-500 disabled:opacity-50">
                   {evalRunning ? "Running…" : evalData ? "Run again" : "Run 40 intents"}
@@ -1930,8 +2014,9 @@ export default function HomePage() {
                     <div className={`rounded-2xl border p-4 ${card}`}><div className="text-2xl font-extrabold text-emerald-400">{evalData.passed}/{evalData.total}</div><div className={`text-xs ${muted}`}>Passed ({evalData.pass_rate_percent}%)</div></div>
                     <div className={`rounded-2xl border p-4 ${card}`}><div className="text-2xl font-extrabold text-emerald-400">{evalData.constraint_violations ?? 0}</div><div className={`text-xs ${muted}`}>Violations</div></div>
                     <div className={`rounded-2xl border p-4 ${card}`}><div className="text-2xl font-extrabold text-crimson-400">{evalData.avg_tool_calls ?? 0}</div><div className={`text-xs ${muted}`}>Avg Tool Calls</div></div>
-                    <div className={`rounded-2xl border p-4 ${card}`}><div className="text-2xl font-extrabold">{evalData.avg_latency_ms ?? 0} ms</div><div className={`text-xs ${muted}`}>Avg Latency ($0.00)</div></div>
+                    <div className={`rounded-2xl border p-4 ${card}`}><div className="text-2xl font-extrabold">{evalData.avg_latency_ms ?? 0} ms</div><div className={`text-xs ${muted}`}>Avg latency · ${(evalData.total_cost_usd ?? 0).toFixed(2)} total cost</div></div>
                   </div>
+                  <EvaluationCharts report={evalData} />
                   <div className={`overflow-x-auto rounded-2xl border ${card}`}>
                     <table className="w-full text-left text-xs">
                       <thead className={`border-b ${darkMode ? "border-obsidian-700 bg-obsidian-900" : "border-slate-200 bg-slate-50"}`}>
@@ -2116,7 +2201,7 @@ export default function HomePage() {
                               : "bg-elevated text-text-primary border border-border-subtle"
                           }`}
                         >
-                          <ChatReply message={m} />
+                          {renderReply(m)}
                           {m.meta?.preview && pendingToken === m.meta.preview.confirmation_token && (
                             <button
                               type="button"

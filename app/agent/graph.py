@@ -41,6 +41,8 @@ class GenieState(TypedDict, total=False):
     message: str
     profile_diet: str
     profile_allergens: list[str]
+    compare: list[str]
+    metric: Optional[str]
     preferred_id: Optional[str]
     profile_city: Optional[str]
     profile_budget_paise: Optional[int]
@@ -509,6 +511,8 @@ def _build_graph(tool_runner: ToolRunner):
             }
 
         dishes = menu_data.get("dishes", [])
+        if state.get("compare"):
+            dishes = [d for d in dishes if d["id"] in state["compare"]]
         preferred = state.get("preferred_id")
         if preferred and not conflicting_allergen:
             dishes = [d for d in dishes if d["id"] == preferred]
@@ -683,6 +687,10 @@ def _build_graph(tool_runner: ToolRunner):
         # Pick best-rated safe dish (cheapest tie-break under tight budget)
         budget_dishes.sort(key=lambda d: (-d["rating"], d["price_paise"]))
         if parsed.browsing:
+            metric = state.get("metric")
+            if metric:
+                budget_dishes.sort(key=lambda d: d[metric], reverse=metric == "rating")
+                budget_dishes = budget_dishes[:1]
             picks = []
             seen = set()
             for dish in budget_dishes:
@@ -945,6 +953,8 @@ def run_genie(
 
     compiled = _build_graph(tool_runner)
     inputs = {
+        "compare": choice.get("compare", []),
+        "metric": choice.get("metric"),
         "preferred_id": choice.get("id"),
         "message": message,
         "profile_diet": profile.diet if profile else "nonveg",
@@ -1062,6 +1072,7 @@ def run_genie(
         "detected_language": detected_lang,
         "budget_paise": budget_paise,
         "max_eta_minutes": eta,
+        "comparison": choice.get("metric"),
         "tool_calls": result.get("tool_calls", []),
         "needs_confirmation": bool(result.get("needs_confirmation", False)),
         "requires_high_value_ack": bool(result.get("requires_high_value_ack", False)),

@@ -55,6 +55,9 @@ export interface PlannerPersonInput {
 }
 
 export interface EvalIntentRow {
+  latency_ms: number;
+  constraint_violations: number;
+  tool_calls: number;
   id: number;
   text: string;
   city: string | null;
@@ -67,6 +70,7 @@ export interface EvalIntentRow {
 }
 
 export interface EvalRunResponse {
+  distinct_prompts?: number;
   ran_at: string | null;
   total: number;
   passed: number;
@@ -96,6 +100,7 @@ export interface GroupPlanResponse {
 }
 
 export interface Dish {
+  eta_minutes?: number;
   id: string;
   restaurant_id: string;
   name: string;
@@ -212,6 +217,7 @@ export interface SafetyTrace {
 }
 
 export interface ChatResponse {
+  comparison?: "rating" | "price_paise" | "eta_minutes";
   selected_dish?: Dish | null;
   budget_paise?: number;
   max_eta_minutes?: number;
@@ -272,10 +278,19 @@ export const api = {
   getProfile: (token: string) => request<UserProfile>("/profile", {}, token),
   updateProfile: (token: string, body: Partial<{ address: string; diet: string; allergens: string[]; city: string; budget_paise: number }>) =>
     request<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(body) }, token),
-  listRestaurants: (params: { city?: string; open_only?: boolean }) => {
+  listRestaurants: (params: {
+    city?: string; open_only?: boolean; q?: string; min_rating?: number; max_eta_minutes?: number;
+    max_price_paise?: number; diet?: string; allergens?: string[];
+  }) => {
     const qs = new URLSearchParams();
     if (params.city) qs.set("city", params.city);
     if (params.open_only) qs.set("open_only", "true");
+    if (params.q) qs.set("q", params.q);
+    if (params.min_rating) qs.set("min_rating", String(params.min_rating));
+    if (params.max_price_paise) qs.set("max_price_paise", String(params.max_price_paise));
+    if (params.max_eta_minutes) qs.set("max_eta_minutes", String(params.max_eta_minutes));
+    if (params.diet) qs.set("diet", params.diet);
+    params.allergens?.forEach(a => qs.append("allergens", a));
     return request<Restaurant[]>(`/restaurants?${qs.toString()}`);
   },
   listDishes: (params: {
@@ -285,12 +300,16 @@ export const api = {
     allergens?: string[];
     spice?: string;
     search?: string;
+    max_price_paise?: number;
+    max_eta_minutes?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params.restaurant_id) qs.set("restaurant_id", params.restaurant_id);
     if (params.city) qs.set("city", params.city);
     if (params.diet) qs.set("diet", params.diet);
     if (params.spice) qs.set("spice", params.spice);
+    if (params.max_price_paise) qs.set("max_price_paise", String(params.max_price_paise));
+    if (params.max_eta_minutes) qs.set("max_eta_minutes", String(params.max_eta_minutes));
     if (params.search) qs.set("search", params.search);
     (params.allergens || []).forEach((a) => qs.append("allergens", a));
     return request<Dish[]>(`/dishes?${qs.toString()}`);

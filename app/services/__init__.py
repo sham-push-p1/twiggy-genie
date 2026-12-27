@@ -20,6 +20,7 @@ from app.services.filters import (
 )
 from app.services.geo import calculate_eta_minutes, city_centroid, haversine_km, resolve_delivery_point
 from app.services.hours import enforce_hours_enabled, ensure_restaurant_open, is_within_open_hours
+from app.services.injection import detect_injections, get_injection_audit, is_injection_flagged
 from app.services.orders import (
     CANCELLABLE_STATUSES,
     CONFIRMATION_TTL_MINUTES,
@@ -31,6 +32,7 @@ from app.services.orders import (
     preview_order,
     serialize_order,
 )
+from app.services.planner import plan_group_meal
 
 __all__ = [
     "Bill",
@@ -47,21 +49,25 @@ __all__ = [
     "cancel_order",
     "check_budget",
     "city_centroid",
+    "detect_injections",
     "enforce_hours_enabled",
     "ensure_dish_allowed",
     "ensure_restaurant_open",
     "filter_dishes",
     "get_cart",
+    "get_injection_audit",
     "get_or_create_cart",
     "get_order_for_user",
     "get_profile",
     "hash_confirmation_token",
     "hash_password",
     "haversine_km",
+    "is_injection_flagged",
     "is_within_open_hours",
     "list_orders_for_user",
     "login_user",
     "place_order",
+    "plan_group_meal",
     "preview_order",
     "register_user",
     "remove_from_cart",

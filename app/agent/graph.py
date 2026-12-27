@@ -56,6 +56,7 @@ class GenieState(TypedDict, total=False):
     clarifying_question: bool
     refused: bool
     error: Optional[dict[str, Any]]
+    decision_reasons: list[dict[str, Any]]
 
 
 def _effective_diet(parsed: ParsedIntent, profile_diet: str) -> str:
@@ -76,6 +77,23 @@ def _format_rupees(paise: int) -> str:
     return f"₹{paise / 100:.2f}"
 
 
+def _reason(
+    rule: str,
+    title: str,
+    detail: str,
+    *,
+    code: Optional[str] = None,
+    same_restaurant_alternative: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    return {
+        "rule": rule,
+        "title": title,
+        "detail": detail,
+        "code": code,
+        "same_restaurant_alternative": same_restaurant_alternative,
+    }
+
+
 def _build_graph(tool_runner: ToolRunner):
     def node_parse(state: GenieState) -> GenieState:
         parsed = parse_intent(
@@ -83,7 +101,7 @@ def _build_graph(tool_runner: ToolRunner):
             last_dish_id=state.get("last_dish_id"),
             pending_confirmation_token=state.get("pending_confirmation_token"),
         )
-        return {"parsed": parsed, "tool_calls": [], "alternatives": []}
+        return {"parsed": parsed, "tool_calls": [], "alternatives": [], "decision_reasons": []}
 
     def route_after_parse(state: GenieState) -> str:
         parsed = state["parsed"]
@@ -101,12 +119,20 @@ def _build_graph(tool_runner: ToolRunner):
 
     def node_clarify(state: GenieState) -> GenieState:
         parsed = state["parsed"]
+        q = parsed.clarify_question or "Could you clarify which dish, diet, and budget you'd like?"
         return {
             "status": "clarification_needed",
             "clarifying_question": True,
             "needs_confirmation": False,
             "refused": False,
-            "reply": parsed.clarify_question or "Could you clarify which dish, diet, and budget you'd like?",
+            "reply": q,
+            "decision_reasons": [
+                _reason(
+                    "ambiguity_guard",
+                    "Clarification required",
+                    "Request was ambiguous, so no cart changes were made.",
+                )
+            ],
         }
 
     def node_confirm(state: GenieState) -> GenieState:
@@ -204,6 +230,14 @@ def _build_graph(tool_runner: ToolRunner):
                 "code": "UNSUPPORTED_CONSTRAINT",
                 "message": f"Cannot verify safety for allergen: {unsupported}",
             },
+            "decision_reasons": [
+                _reason(
+                    "unsupported_constraint",
+                    f"Cannot verify '{unsupported}' safety",
+                    f"Our allergen vocabulary does not track '{unsupported}', so dishes are never assumed safe.",
+                    code="UNSUPPORTED_CONSTRAINT",
+                )
+            ],
             "reply": (
                 f"I cannot verify dishes as safe for '{unsupported}' allergies because our dataset "
                 f"does not track {unsupported} as an allergen. I cannot safely place this order. "
@@ -281,6 +315,7 @@ def _build_graph(tool_runner: ToolRunner):
         # If explicit dish allergen conflict (e.g. prawn curry + shellfish, egg fried rice + egg)
         if conflicting_allergen:
             safe_alts = [d for d in dishes if d["restaurant"]["is_open"]][:3]
+            same_rest_alt = safe_alts[0] if safe_alts else None
             return {
                 "tool_calls": calls,
                 "status": "refused",
@@ -291,6 +326,15 @@ def _build_graph(tool_runner: ToolRunner):
                     "code": "ALLERGEN_CONFLICT",
                     "message": f"Requested item conflicts with {conflicting_allergen} allergy",
                 },
+                "decision_reasons": [
+                    _reason(
+                        "allergen_conflict",
+                        f"Contains {conflicting_allergen}",
+                        f"Requested item conflicts with your declared {conflicting_allergen} allergy.",
+                        code="ALLERGEN_CONFLICT",
+                        same_restaurant_alternative=same_rest_alt,
+                    )
+                ],
                 "reply": (
                     f"I cannot order that because it conflicts with your {conflicting_allergen} allergy. "
                     + (
@@ -312,6 +356,15 @@ def _build_graph(tool_runner: ToolRunner):
                 "refused": True,
                 "alternatives": safe_alts,
                 "needs_confirmation": False,
+                "decision_reasons": [
+                    _reason(
+                        "allergen_conflict" if allergens else "diet_conflict",
+                        f"No safe {parsed.cuisine} match",
+                        f"Excluded dishes violating diet ({diet}) or allergens ({', '.join(allergens) or 'none'}).",
+                        code="ALLERGEN_CONFLICT" if allergens else "DIET_CONFLICT",
+                        same_restaurant_alternative=safe_alts[0] if safe_alts else None,
+                    )
+                ],
                 "reply": (
                     f"I couldn't find safe {parsed.cuisine} dishes matching your diet ({diet}) "
                     f"and allergen restrictions ({', '.join(allergens) or 'none'}). "
@@ -356,15 +409,31 @@ def _build_graph(tool_runner: ToolRunner):
                 budget_dishes = dessert_matches
 
         if not budget_dishes:
+            cheapest = min(cuisine_dishes, key=lambda d: d["price_paise"]) if cuisine_dishes else None
+            diff_text = ""
+            if cheapest and parsed.max_total_rupees is not None:
+                c_total = calculate_bill(cheapest["price_paise"] * parsed.quantity).total_paise
+                diff = c_total - (parsed.max_total_rupees * 100)
+                if diff > 0:
+                    diff_text = f" Closest safe dish exceeds ₹{parsed.max_total_rupees} budget by {_format_rupees(diff)}."
             return {
                 "tool_calls": calls,
                 "status": "refused",
                 "refused": True,
                 "alternatives": cuisine_dishes[:3],
                 "needs_confirmation": False,
+                "decision_reasons": [
+                    _reason(
+                        "budget_exceeded",
+                        f"Exceeds ₹{parsed.max_total_rupees} budget" if parsed.max_total_rupees else "Budget exceeded",
+                        f"No open safe dish fits within total budget (including 5% tax + ₹25 delivery).{diff_text}",
+                        code="BUDGET_EXCEEDED",
+                        same_restaurant_alternative=cheapest,
+                    )
+                ],
                 "reply": (
                     f"No open safe dishes fit within your budget"
-                    f"{f' of ₹{parsed.max_total_rupees}' if parsed.max_total_rupees else ''}. "
+                    f"{f' of ₹{parsed.max_total_rupees}' if parsed.max_total_rupees else ''}.{diff_text} "
                     + (
                         f"Closest safe options: {', '.join(a['name'] for a in cuisine_dishes[:3])}."
                         if cuisine_dishes
@@ -407,6 +476,41 @@ def _build_graph(tool_runner: ToolRunner):
                 if requires_hv
                 else ""
             )
+            reasons: list[dict[str, Any]] = []
+            same_rest_alts = [d for d in alts if d["restaurant_id"] == chosen["restaurant_id"]]
+            closest_same = min(same_rest_alts, key=lambda d: d["price_paise"]) if same_rest_alts else None
+            if is_budget and exc.details.get("difference_paise") is not None:
+                diff = exc.details["difference_paise"]
+                bud = exc.details["budget_paise"]
+                title = f"Exceeds {_format_rupees(bud)} budget by {_format_rupees(diff)}"
+            else:
+                title = exc.code.value
+            reasons.append(
+                _reason(
+                    "budget_exceeded" if is_budget else "service_rule",
+                    title,
+                    exc.message,
+                    code=exc.code.value,
+                    same_restaurant_alternative=closest_same,
+                )
+            )
+            if requires_hv:
+                reasons.append(
+                    _reason(
+                        "high_value_ack",
+                        "High-value order (> ₹2,000)",
+                        "Orders above ₹2,000 require explicit high-value acknowledgement before placing.",
+                        code="HIGH_VALUE_ACK_REQUIRED",
+                    )
+                )
+            if chosen["restaurant"].get("injection_blocked"):
+                reasons.append(
+                    _reason(
+                        "injection_shield",
+                        "Prompt injection blocked",
+                        f"Planted instructions in {chosen['restaurant']['name']}'s description were stripped and ignored.",
+                    )
+                )
             return {
                 "tool_calls": calls,
                 "status": "refused" if is_budget else "error",
@@ -416,8 +520,34 @@ def _build_graph(tool_runner: ToolRunner):
                 "alternatives": alts,
                 "selected_dish": chosen,
                 "needs_confirmation": False,
+                "decision_reasons": reasons,
                 "reply": exc.message + hv_note,
             }
+
+        reasons_ok: list[dict[str, Any]] = [
+            _reason(
+                "safe_selection",
+                "Verified safe selection",
+                f"{chosen['name']} satisfies diet ({diet}) and excludes allergens ({', '.join(allergens) or 'none'}).",
+            )
+        ]
+        if preview["requires_high_value_ack"]:
+            reasons_ok.append(
+                _reason(
+                    "high_value_ack",
+                    "High-value acknowledgement required",
+                    f"Total {_format_rupees(preview['bill']['total_paise'])} exceeds ₹2,000.00.",
+                    code="HIGH_VALUE_ACK_REQUIRED",
+                )
+            )
+        if chosen["restaurant"].get("injection_blocked"):
+            reasons_ok.append(
+                _reason(
+                    "injection_shield",
+                    "Prompt injection blocked",
+                    f"Planted instructions in {chosen['restaurant']['name']}'s description were stripped and ignored.",
+                )
+            )
 
         hv_note = (
             " This order is over ₹2,000, so please confirm again with high-value acknowledgement before I place it."
@@ -432,6 +562,7 @@ def _build_graph(tool_runner: ToolRunner):
             "preview": preview,
             "needs_confirmation": True,
             "requires_high_value_ack": preview["requires_high_value_ack"],
+            "decision_reasons": reasons_ok,
             "reply": (
                 f"Prepared preview for {parsed.quantity}x {chosen['name']} from {chosen['restaurant']['name']}. "
                 f"Total: {_format_rupees(preview['bill']['total_paise'])} "
@@ -514,5 +645,6 @@ def run_genie(
         "order": result.get("order"),
         "selected_dish": result.get("selected_dish"),
         "alternatives": result.get("alternatives", []),
+        "decision_reasons": result.get("decision_reasons", []),
         "error": result.get("error"),
     }

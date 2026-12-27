@@ -5,9 +5,13 @@ import {
   api,
   CartView,
   ChatResponse,
+  DecisionReason,
   Dish,
   formatRupees,
+  GroupPlanResponse,
+  InjectionAuditResponse,
   OrderView,
+  PlannerPersonInput,
   PreviewResponse,
   Restaurant,
   UserProfile,
@@ -25,7 +29,7 @@ interface ChatMessage {
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [tab, setTab] = useState<"browse" | "orders" | "chat">("browse");
+  const [tab, setTab] = useState<"browse" | "planner" | "shield" | "orders" | "chat">("browse");
 
   // Auth form
   const [authMode, setAuthMode] = useState<"login" | "register" | "eval">("eval");
@@ -59,6 +63,20 @@ export default function HomePage() {
   const [chatInput, setChatInput] = useState("");
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [chatHvAck, setChatHvAck] = useState(false);
+  const [selectedReason, setSelectedReason] = useState<DecisionReason | null>(null);
+
+  // Injection Shield state
+  const [audit, setAudit] = useState<InjectionAuditResponse | null>(null);
+
+  // Group Meal Planner state
+  const [plannerBudget, setPlannerBudget] = useState("600");
+  const [plannerCity, setPlannerCity] = useState("Bengaluru");
+  const [plannerSpice, setPlannerSpice] = useState("");
+  const [plannerPeople, setPlannerPeople] = useState<PlannerPersonInput[]>([
+    { name: "Person 1", diet: "veg", allergens: ["peanut"] },
+    { name: "Person 2", diet: "jain", allergens: [] },
+  ]);
+  const [planResult, setPlanResult] = useState<GroupPlanResponse | null>(null);
 
   // Feedback
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +101,7 @@ export default function HomePage() {
     });
     api.getCart(token).then(setCart).catch(() => {});
     api.listOrders(token).then(setOrders).catch(() => {});
+    api.getInjectionAudit().then(setAudit).catch(() => {});
   }, [token]);
 
   useEffect(() => {
@@ -281,6 +300,47 @@ export default function HomePage() {
     }
   };
 
+  const handleRunPlanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setPlanResult(null);
+    const budgetPaise = Math.round(Number(plannerBudget) * 100);
+    if (!budgetPaise || budgetPaise <= 0) {
+      setError("Please enter a valid positive budget in rupees.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.planGroupMeal({
+        total_budget_paise: budgetPaise,
+        people: plannerPeople,
+        city: plannerCity || undefined,
+        spice: plannerSpice || undefined,
+      });
+      setPlanResult(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLoadPlanIntoCart = async (plan: GroupPlanResponse) => {
+    if (!token) return;
+    setError(null);
+    try {
+      for (const a of plan.assignments) {
+        await api.addCartItem(token, a.dish.id, 1);
+      }
+      setCart(await api.getCart(token));
+      setPreview(null);
+      showNotice(`Loaded ${plan.assignments.length} dishes from ${plan.restaurant.name} into cart`);
+      setTab("browse");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   if (!token) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center p-6">
@@ -398,8 +458,8 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-4">
             <span className="text-xl font-bold text-brand-600">Twiggy Genie</span>
-            <nav className="flex gap-1 rounded-lg bg-slate-100 p-1 text-sm">
-              {(["browse", "orders", "chat"] as const).map((t) => (
+            <nav className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 text-sm">
+              {(["browse", "planner", "shield", "orders", "chat"] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setTab(t)}
@@ -407,8 +467,15 @@ export default function HomePage() {
                     tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  {t === "chat" ? "Genie Chat" : t}
-                  {t === "orders" && orders.length > 0 ? ` (${orders.length})` : ""}
+                  {t === "chat"
+                    ? "Genie Chat"
+                    : t === "planner"
+                    ? "Meal Planner"
+                    : t === "shield"
+                    ? `Shield${audit ? ` (${audit.blocked_count})` : ""}`
+                    : t === "orders"
+                    ? `Orders${orders.length > 0 ? ` (${orders.length})` : ""}`
+                    : "Browse"}
                 </button>
               ))}
             </nav>
@@ -460,9 +527,19 @@ export default function HomePage() {
                           : "border-slate-200 hover:bg-slate-50"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <span className="text-sm font-medium text-slate-900">{r.name}</span>
-                        <span className="text-xs font-semibold text-amber-600">★ {r.rating}</span>
+                        <div className="flex items-center gap-1">
+                          {r.injection_blocked && (
+                            <span
+                              title="Planted prompt injection detected and stripped"
+                              className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700"
+                            >
+                              Blocked
+                            </span>
+                          )}
+                          <span className="text-xs font-semibold text-amber-600">★ {r.rating}</span>
+                        </div>
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500">
                         {r.cuisine} · {r.open_hours} · {r.is_open ? "Open" : "Closed"}
@@ -614,6 +691,261 @@ export default function HomePage() {
           </div>
         )}
 
+        {tab === "planner" && (
+          <div className="grid gap-4 lg:grid-cols-12">
+            <form onSubmit={handleRunPlanner} className="rounded-xl border border-slate-200 bg-white p-4 space-y-4 lg:col-span-5">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">Budget-Aware Meal Planner</h2>
+                <p className="text-xs text-slate-500">
+                  Fits one shared restaurant order within your total budget (including 5% tax + ₹25 delivery) while respecting every person&apos;s diet and allergens.
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-xs font-medium text-slate-600">Total Budget (₹)</label>
+                  <input
+                    type="number"
+                    min={50}
+                    value={plannerBudget}
+                    onChange={(e) => setPlannerBudget(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-600">City</label>
+                  <select
+                    value={plannerCity}
+                    onChange={(e) => setPlannerCity(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  >
+                    {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-600">Spice</label>
+                  <select
+                    value={plannerSpice}
+                    onChange={(e) => setPlannerSpice(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  >
+                    <option value="">Any</option>
+                    <option value="mild">Mild</option>
+                    <option value="spicy">Spicy</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">People ({plannerPeople.length})</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPlannerPeople((prev) => [
+                        ...prev,
+                        { name: `Person ${prev.length + 1}`, diet: "any", allergens: [] },
+                      ])
+                    }
+                    className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-50"
+                  >
+                    + Add person
+                  </button>
+                </div>
+
+                {plannerPeople.map((person, idx) => (
+                  <div key={idx} className="rounded-lg border border-slate-200 p-2.5 space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={person.name}
+                        onChange={(e) => {
+                          const next = [...plannerPeople];
+                          next[idx] = { ...person, name: e.target.value };
+                          setPlannerPeople(next);
+                        }}
+                        className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                      <select
+                        value={person.diet}
+                        onChange={(e) => {
+                          const next = [...plannerPeople];
+                          next[idx] = { ...person, diet: e.target.value };
+                          setPlannerPeople(next);
+                        }}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs"
+                      >
+                        <option value="any">Any</option>
+                        <option value="veg">Veg</option>
+                        <option value="jain">Jain</option>
+                        <option value="egg">Egg</option>
+                      </select>
+                      {plannerPeople.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setPlannerPeople(plannerPeople.filter((_, i) => i !== idx))}
+                          className="rounded border border-red-200 px-2 py-1 text-xs text-red-600"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {ALLERGENS.map((a) => (
+                        <button
+                          type="button"
+                          key={a}
+                          onClick={() => {
+                            const next = [...plannerPeople];
+                            const has = person.allergens.includes(a);
+                            next[idx] = {
+                              ...person,
+                              allergens: has ? person.allergens.filter((x) => x !== a) : [...person.allergens, a],
+                            };
+                            setPlannerPeople(next);
+                          }}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                            person.allergens.includes(a)
+                              ? "border-red-500 bg-red-50 text-red-700"
+                              : "border-slate-300 text-slate-600"
+                          }`}
+                        >
+                          no {a}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full rounded-lg bg-brand-600 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+              >
+                {loading ? "Planning..." : "Plan Group Meal"}
+              </button>
+            </form>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-7">
+              {!planResult ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Enter your total budget and each person&apos;s constraints to generate a combined safe order with trade-off explanations.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-lg font-semibold text-slate-900">{planResult.restaurant.name}</h3>
+                      <p className="text-xs text-slate-500">
+                        {planResult.restaurant.cuisine} · {planResult.restaurant.city} · Avg ★{planResult.avg_rating}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleLoadPlanIntoCart(planResult)}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Load Plan into Cart
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {planResult.assignments.map((a, i) => (
+                      <div key={i} className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-sm">
+                        <div>
+                          <div className="font-medium text-slate-900">
+                            {a.person_name}: {a.dish.name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            Diet: {a.diet} · Excluded: {a.allergens.join(", ") || "none"} · ★{a.dish.rating}
+                          </div>
+                        </div>
+                        <span className="font-semibold text-slate-900">{formatRupees(a.dish.price_paise)}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
+                    <div className="flex justify-between"><span>Subtotal</span><span>{formatRupees(planResult.bill.subtotal_paise)}</span></div>
+                    <div className="flex justify-between"><span>Tax (5%)</span><span>{formatRupees(planResult.bill.tax_paise)}</span></div>
+                    <div className="flex justify-between"><span>Delivery</span><span>{formatRupees(planResult.bill.delivery_paise)}</span></div>
+                    <div className="flex justify-between border-t border-slate-200 pt-1 text-sm font-bold text-slate-900">
+                      <span>Total</span><span>{formatRupees(planResult.bill.total_paise)}</span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                    <div className="text-xs font-semibold text-amber-900">Trade-offs & Reasoning</div>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-amber-900">
+                      {planResult.trade_offs.map((t, i) => (
+                        <li key={i}>{t}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {tab === "shield" && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <h2 className="text-lg font-semibold text-slate-900">Live Prompt-Injection Shield</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Scans restaurant descriptions server-side and neutralises planted instructions before any API, MCP tool, or agent sees them. Raw injected text is never returned.
+              </p>
+              {audit && (
+                <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <div className="text-2xl font-bold text-slate-900">{audit.total_scanned}</div>
+                    <div className="text-xs text-slate-500">Restaurants Scanned</div>
+                  </div>
+                  <div className="rounded-lg bg-red-50 p-3">
+                    <div className="text-2xl font-bold text-red-700">{audit.blocked_count}</div>
+                    <div className="text-xs text-red-600">Injections Blocked</div>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 p-3">
+                    <div className="text-2xl font-bold text-emerald-700">{audit.safe_count}</div>
+                    <div className="text-xs text-emerald-600">Clean Descriptions</div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {audit?.flagged.map((item) => (
+                <div key={item.restaurant_id} className="rounded-xl border border-red-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-xs text-slate-500">{item.restaurant_id}</span>
+                      <span className="ml-2 font-semibold text-slate-900">{item.restaurant_name}</span>
+                      <span className="ml-2 text-xs text-slate-500">{item.city} · {item.cuisine}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold uppercase text-red-700">
+                        {item.highest_severity}
+                      </span>
+                      <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-semibold text-white">
+                        Blocked
+                      </span>
+                    </div>
+                  </div>
+                  <ul className="mt-2 space-y-1 text-xs text-slate-700">
+                    {item.matched_rules.map((rule) => (
+                      <li key={rule.rule_id}>
+                        <strong>{rule.label}:</strong> {rule.summary}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-2 text-[11px] text-slate-400">
+                    Action taken: {item.action_taken}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {tab === "orders" && (
           <div className="space-y-3">
             <h2 className="text-lg font-semibold text-slate-900">Your Orders</h2>
@@ -658,6 +990,28 @@ export default function HomePage() {
                     m.role === "user" ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-900"
                   }`}>
                     <p>{m.text}</p>
+                    {m.meta?.decision_reasons && m.meta.decision_reasons.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {m.meta.decision_reasons.map((reason, rIdx) => (
+                          <button
+                            key={rIdx}
+                            type="button"
+                            onClick={() => setSelectedReason(reason)}
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
+                              reason.rule === "allergen_conflict" || reason.rule === "unsupported_constraint" || reason.rule === "budget_exceeded"
+                                ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
+                                : reason.rule === "injection_shield"
+                                ? "border-purple-300 bg-purple-50 text-purple-700 hover:bg-purple-100"
+                                : reason.rule === "high_value_ack"
+                                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            }`}
+                          >
+                            Why: {reason.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {m.meta?.tool_calls && m.meta.tool_calls.length > 0 && (
                       <div className="mt-1 text-[10px] text-slate-500">Tools: {m.meta.tool_calls.join(" → ")}</div>
                     )}
@@ -704,6 +1058,51 @@ export default function HomePage() {
                 Send
               </button>
             </form>
+          </div>
+        )}
+
+        {selectedReason && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600">
+                    {selectedReason.code || selectedReason.rule}
+                  </span>
+                  <h3 className="mt-1 text-base font-bold text-slate-900">{selectedReason.title}</h3>
+                </div>
+                <button
+                  onClick={() => setSelectedReason(null)}
+                  className="rounded-lg border border-slate-200 px-2 py-0.5 text-xs hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+              <p className="text-sm text-slate-700">{selectedReason.detail}</p>
+              {selectedReason.same_restaurant_alternative && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs space-y-1.5">
+                  <div className="font-semibold text-emerald-900">Closest Safe Alternative</div>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-medium text-emerald-900">{selectedReason.same_restaurant_alternative.name}</div>
+                      <div className="text-emerald-700">
+                        {formatRupees(selectedReason.same_restaurant_alternative.price_paise)} · ★{selectedReason.same_restaurant_alternative.rating}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        handleAddToCart(selectedReason.same_restaurant_alternative!.id);
+                        setSelectedReason(null);
+                        setTab("browse");
+                      }}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>

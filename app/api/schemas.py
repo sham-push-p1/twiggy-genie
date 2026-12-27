@@ -57,3 +57,17 @@ class ChatRequest(BaseModel):
     budget_paise: Optional[int] = Field(default=None, gt=0)
     last_restaurant_id: Optional[str] = None
     last_dish_id: Optional[str] = None
+
+
+class PlannerPersonSchema(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    diet: str = Field(default="any")
+    allergens: list[str] = Field(default_factory=list)
+
+
+class GroupPlanRequest(BaseModel):
+    total_budget_paise: int = Field(..., gt=0)
+    people: list[PlannerPersonSchema] = Field(..., min_length=1, max_length=20)
+    city: Optional[str] = Field(default=None, max_length=64)
+    restaurant_id: Optional[str] = Field(default=None, max_length=16)
+    spice: Optional[str] = Field(default=None, max_length=16)

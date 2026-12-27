@@ -11,6 +11,7 @@ from app.api.schemas import (
     AddCartItemRequest,
     ChatRequest,
     EvalTokenRequest,
+    GroupPlanRequest,
     LoginRequest,
     PlaceOrderRequest,
     PreviewOrderRequest,
@@ -27,11 +28,13 @@ from app.services import (
     cancel_order,
     filter_dishes,
     get_cart,
+    get_injection_audit,
     get_order_for_user,
     get_profile,
     list_orders_for_user,
     login_user,
     place_order,
+    plan_group_meal,
     preview_order,
     register_user,
     remove_from_cart,
@@ -256,6 +259,25 @@ def cancel_user_order(
     db: Session = Depends(get_db),
 ) -> dict:
     return cancel_order(db, user.id, order_id)
+
+
+@router.get("/security/injections")
+def injection_audit(db: Session = Depends(get_db)) -> dict:
+    """Return safe audit metadata for planted prompt injections (never raw description text)."""
+    return get_injection_audit(db)
+
+
+@router.post("/planner")
+def group_meal_planner(body: GroupPlanRequest, db: Session = Depends(get_db)) -> dict:
+    """Build a single-restaurant group order fitting total budget and every person's constraints."""
+    return plan_group_meal(
+        db,
+        total_budget_paise=body.total_budget_paise,
+        people=[p.model_dump() for p in body.people],
+        city=body.city,
+        restaurant_id=body.restaurant_id,
+        spice=body.spice,
+    )
 
 
 @router.post("/chat")

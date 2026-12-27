@@ -11,6 +11,63 @@ export interface Restaurant {
   open_hours: string;
   is_open: boolean;
   price_band: number;
+  injection_blocked?: boolean;
+}
+
+export interface DecisionReason {
+  rule: string;
+  title: string;
+  detail: string;
+  code: string | null;
+  same_restaurant_alternative: Dish | null;
+}
+
+export interface InjectionRuleMatch {
+  rule_id: string;
+  label: string;
+  severity: string;
+  summary: string;
+}
+
+export interface InjectionAuditEntry {
+  restaurant_id: string;
+  restaurant_name: string;
+  city: string;
+  cuisine: string;
+  is_open: boolean;
+  blocked: boolean;
+  action_taken: string;
+  highest_severity: string;
+  matched_rules: InjectionRuleMatch[];
+}
+
+export interface InjectionAuditResponse {
+  total_scanned: number;
+  blocked_count: number;
+  safe_count: number;
+  flagged: InjectionAuditEntry[];
+}
+
+export interface PlannerPersonInput {
+  name: string;
+  diet: string;
+  allergens: string[];
+}
+
+export interface GroupPlanResponse {
+  restaurant: Restaurant;
+  avg_rating: number;
+  bill: Bill;
+  budget_paise: number;
+  headroom_paise: number;
+  requires_high_value_ack: boolean;
+  assignments: {
+    person_name: string;
+    diet: string;
+    allergens: string[];
+    dish: Dish;
+  }[];
+  trade_offs: string[];
 }
 
 export interface Dish {
@@ -99,6 +156,7 @@ export interface ChatResponse {
   preview: PreviewResponse | null;
   order: OrderView | null;
   alternatives: Dish[];
+  decision_reasons?: DecisionReason[];
   error: { code: string; message: string } | null;
 }
 
@@ -192,4 +250,7 @@ export const api = {
     token: string,
     body: { message: string; pending_confirmation_token?: string | null; high_value_ack?: boolean }
   ) => request<ChatResponse>("/chat", { method: "POST", body: JSON.stringify(body) }, token),
+  getInjectionAudit: () => request<InjectionAuditResponse>("/security/injections"),
+  planGroupMeal: (body: { total_budget_paise: number; people: PlannerPersonInput[]; city?: string; spice?: string }) =>
+    request<GroupPlanResponse>("/planner", { method: "POST", body: JSON.stringify(body) }),
 };

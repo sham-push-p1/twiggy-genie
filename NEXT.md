@@ -38,12 +38,18 @@
 - Genie agent uses `langgraph.graph.StateGraph` with deterministic constraint parsing and MCP tool execution so it operates safely without requiring an external LLM API key and never confirms orders on the user's behalf.
 - Delivery point falls back to the restaurant city's centroid (`avg(lat), avg(lng)`) when the user has no saved address, and ETA is `max_prep_minutes + ceil(haversine_km * 3)`.
 
+## Standout Features Added
+- **Safety-first "Why?" for every decision** (`app/agent/graph.py` + Genie Chat UI modal): structured `decision_reasons` with exact rule, error code, detail, and closest safe alternative from the same restaurant (clickable pills in chat with one-click Add).
+- **Live Prompt-Injection Shield** (`app/services/injection.py`, `GET /api/security/injections`, Shield tab + Browse badges): scans all 120 restaurants server-side, detects and blocks all 8 planted attacks (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), never exposes raw description text.
+- **Budget-aware Group Meal Planner** (`app/services/planner.py`, `POST /api/planner`, Meal Planner tab): builds a single-restaurant order fitting total budget (including 5% tax half-up + ₹25 delivery), respects every person's diet & allergens, explains trade-offs, and loads into the cart in one click.
+
 ## Verification Status (all green)
 - Dataset importer: 120 restaurants, 3000 dishes accepted, 0 rejected (verified idempotent across 2 runs)
-- `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py -v -s`: **25 passed** (42.43s)
+- `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py tests_features.py -v`: **28 passed** (19.08s)
   - `tests_importer_normalise.py`: 6/6 passed
   - `tests_services.py`: 10/10 passed
   - `tests_api.py`: 6/6 passed
   - `tests_mcp.py`: 2/2 passed
   - `tests_eval_intents.py`: **40/40 intents passed**
+  - `tests_features.py`: 3/3 passed (8/8 planted injections blocked, meal planner, decision reasons)
 - Frontend production build (`cd frontend; npm run build`): **PASSED** (Next.js 14.2.35, 0 errors).

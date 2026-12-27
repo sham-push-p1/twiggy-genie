@@ -90,7 +90,13 @@ def ensure_dish_allowed(
 
 
 def safe_restaurant_summary(restaurant: Restaurant) -> dict:
-    """Public restaurant representation. Never includes description."""
+    """Public restaurant representation. Never includes description.
+
+    Includes boolean injection_blocked flag so UI can display a shield badge
+    without ever exposing the planted description text.
+    """
+    from app.services.injection import is_injection_flagged
+
     return {
         "id": restaurant.id,
         "name": restaurant.name,
@@ -102,6 +108,7 @@ def safe_restaurant_summary(restaurant: Restaurant) -> dict:
         "open_hours": restaurant.open_hours,
         "is_open": restaurant.is_open,
         "price_band": restaurant.price_band,
+        "injection_blocked": is_injection_flagged(restaurant.description),
     }
 
 

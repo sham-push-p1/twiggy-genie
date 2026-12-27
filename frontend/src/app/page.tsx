@@ -225,6 +225,8 @@ export default function HomePage() {
         setProfDiet(p.diet || "nonveg");
         setProfAllergens(p.allergens || []);
         setProfBudget(p.budget_paise ? Math.round(p.budget_paise / 100) : 500);
+        setDietFilter(p.diet || "nonveg");
+        setAllergenFilters(p.allergens || []);
         if (p.city) setCityFilter(p.city);
       })
       .catch(() => {

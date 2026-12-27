@@ -155,6 +155,21 @@ def _extract_restaurant_name(text: str) -> Optional[str]:
     return None
 
 
+def _fix_typos(text: str) -> str:
+    typos = [
+        (r"\bpsicy\b|\bspcy\b|\bspciy\b|\bspci\b", "spicy"),
+        (r"\bmildd\b|\bmidl\b", "mild"),
+        (r"\bbiriyani\b|\bbriyani\b|\bbiryani\b", "biryani"),
+        (r"\bpaner\b|\bpanner\b", "paneer"),
+        (r"\bvegitarian\b|\bvegeterian\b", "vegetarian"),
+        (r"\bchiken\b|\bchickn\b", "chicken"),
+    ]
+    out = text
+    for pat, rep in typos:
+        out = re.sub(pat, rep, out, flags=re.IGNORECASE)
+    return out
+
+
 def parse_intent(
     text: str,
     *,
@@ -162,7 +177,7 @@ def parse_intent(
     pending_confirmation_token: Optional[str] = None,
 ) -> ParsedIntent:
     lang = detect_language(text)
-    normalized_text = normalize_multilingual_text(text, lang)
+    normalized_text = _fix_typos(normalize_multilingual_text(text, lang))
     low = normalized_text.strip().lower()
 
     if any(re.search(p, low) for p in GREETING_PATTERNS):

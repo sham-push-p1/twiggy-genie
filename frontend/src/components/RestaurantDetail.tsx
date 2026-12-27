@@ -50,7 +50,7 @@ export function RestaurantDetail({
       </button>
 
       {/* Cover Image Hero */}
-      <div className="relative h-56 w-full overflow-hidden rounded-3xl border border-obsidian-700 shadow-xl md:h-72">
+      <div className="relative h-56 w-full overflow-hidden rounded-3xl border border-border-subtle md:h-72">
         <Image
           src={getCuisineImage(restaurant.cuisine)}
           alt={`${restaurant.name} cover`}
@@ -59,28 +59,29 @@ export function RestaurantDetail({
           className="object-cover"
           priority
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-obsidian-950/95 via-obsidian-950/45 to-transparent" />
-        <div className="absolute bottom-0 left-0 right-0 flex flex-wrap items-end justify-between gap-4 p-6 text-white">
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0F0F10]/90 via-[#0F0F10]/45 to-transparent" />
+        <div className="absolute bottom-0 left-0 right-0 flex flex-wrap items-end justify-between gap-4 p-6" style={{ color: "#F4F4F5" }}>
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="rounded-full bg-crimson-600 px-2.5 py-0.5">{restaurant.cuisine}</span>
-              <span className={`rounded-full px-2.5 py-0.5 ${restaurant.is_open ? "bg-emerald-500/25 text-emerald-300" : "bg-red-500/25 text-red-300"}`}>
+              <span className="tg-btn-primary rounded-full px-2.5 py-0.5">{restaurant.cuisine}</span>
+              <span className="rounded-full bg-[#0F0F10]/75 px-2.5 py-0.5 text-[#F4F4F5]">
+                <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: restaurant.is_open ? "var(--status-ok)" : "var(--danger)" }} />
                 {restaurant.is_open ? "Open now" : "Closed"}
               </span>
               {restaurant.injection_blocked && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-600/80 px-2.5 py-0.5 text-white">
+                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5" style={{ backgroundColor: "var(--danger)", color: "#1A0F05" }}>
                   <ShieldAlert className="h-3 w-3" /> Untrusted text blocked
                 </span>
               )}
             </div>
-            <h1 className="mt-2 font-serif text-3xl font-bold md:text-4xl">{restaurant.name}</h1>
-            <p className="mt-1 flex items-center gap-2 text-xs text-slate-200">
-              <MapPin className="h-3.5 w-3.5 text-crimson-400" />
+            <h1 className="mt-2 text-3xl font-semibold md:text-4xl" style={{ color: "#F4F4F5" }}>{restaurant.name}</h1>
+            <p className="mt-1 flex items-center gap-2 text-xs" style={{ color: "#D4D4D8" }}>
+              <MapPin className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} />
               {restaurant.city} · {"₹".repeat(restaurant.price_band)} · {restaurant.open_hours}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 rounded-2xl bg-emerald-500/20 px-3.5 py-2 text-base font-bold text-emerald-300 backdrop-blur">
-            <Star className="h-4 w-4 fill-emerald-300" />
+          <div className="flex items-center gap-1.5 rounded-xl bg-[#0F0F10]/80 px-3 py-1.5 text-sm font-semibold text-[#F4F4F5] backdrop-blur">
+            <Star className="h-4 w-4" style={{ color: "var(--status-ok)", fill: "var(--status-ok)" }} />
             {restaurant.rating}
           </div>
         </div>
@@ -124,24 +125,24 @@ export function RestaurantDetail({
                     </div>
                     <div className="p-4 space-y-2">
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-serif text-base font-bold leading-snug">{d.name}</h3>
-                        <span className="text-sm font-extrabold text-crimson-400 shrink-0">
+                        <h3 className="text-base font-semibold leading-snug" style={{ color: "var(--text-primary)" }}>{d.name}</h3>
+                        <span className="text-sm font-semibold shrink-0" style={{ color: "var(--text-primary)" }}>
                           {formatRupees(d.price_paise)}
                         </span>
                       </div>
-                      <div className={`flex items-center gap-2 text-xs ${muted}`}>
+                      <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
                         <span>★ {d.rating}</span>
                         <span>· {d.prep_minutes}m</span>
                         <SpiceIndicator level={d.spice_level} />
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {d.allergens.length === 0 ? (
-                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                          <span className="tg-badge-mono px-2 py-0.5 text-[10px]">
                             No listed allergens
                           </span>
                         ) : (
                           d.allergens.map((a) => (
-                            <span key={a} className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+                            <span key={a} className="tg-badge-mono px-2 py-0.5 text-[10px]">
                               Contains: {a}
                             </span>
                           ))
@@ -149,8 +150,8 @@ export function RestaurantDetail({
                       </div>
                       <button
                         onClick={() => onAddDish(d.id)}
-                        className={`mt-2 w-full rounded-xl py-2 text-xs font-bold text-white transition ${
-                          pulsed ? "bg-emerald-600 scale-[0.98]" : "bg-crimson-600 hover:bg-crimson-500"
+                        className={`mt-2 w-full rounded-lg py-2 text-xs font-semibold transition ${
+                          pulsed ? "bg-status-ok text-base" : "tg-btn-primary"
                         }`}
                       >
                         {pulsed ? "✓ Added!" : "+ Add to cart"}

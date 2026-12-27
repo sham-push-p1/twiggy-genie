@@ -28,6 +28,7 @@ import {
   api,
   CartView,
   ChatResponse,
+  ContextualRecommendationsResponse,
   DecisionReason,
   Dish,
   EvalRunResponse,
@@ -129,6 +130,7 @@ export default function HomePage() {
   const [allergenFilters, setAllergenFilters] = useState<string[]>([]);
   const [dishSearch, setDishSearch] = useState("");
   const [addedDishId, setAddedDishId] = useState<string | null>(null);
+  const [smartPicks, setSmartPicks] = useState<ContextualRecommendationsResponse | null>(null);
 
   // Cart & Order state
   const [cart, setCart] = useState<CartView | null>(null);
@@ -301,6 +303,21 @@ export default function HomePage() {
       .then(setDishes)
       .catch((e) => setError(e.message));
   }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch]);
+
+  // Contextual weather & time-of-day safe picks
+  useEffect(() => {
+    if (!token || !profile) return;
+    api
+      .getContextualRecommendations({
+        city: cityFilter || profile.city || "Bengaluru",
+        diet: effectiveDietFilter,
+        allergens: effectiveAllergenFilters,
+        max_price_paise: profile.budget_paise || undefined,
+        limit: 4,
+      })
+      .then(setSmartPicks)
+      .catch(() => {});
+  }, [token, profile, cityFilter, effectiveDietFilter, effectiveAllergenFilters]);
 
   // Clear transient error banner when switching tabs
   useEffect(() => {
@@ -1106,6 +1123,68 @@ export default function HomePage() {
                     ))}
                   </div>
                 </section>
+
+                {/* Weather & Time-of-Day Safe Picks */}
+                {smartPicks && smartPicks.dishes.length > 0 && (
+                  <section className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="tg-h2 text-text-primary">
+                          {smartPicks.time_of_day.label}
+                        </h2>
+                        <p className="text-xs text-text-secondary">{smartPicks.reason}</p>
+                      </div>
+                      <span className="tg-badge-mono inline-flex items-center gap-2 px-3 py-1">
+                        <span
+                          className="tg-dot"
+                          style={{
+                            backgroundColor: smartPicks.weather_available
+                              ? "var(--status-ok)"
+                              : "var(--text-muted)",
+                          }}
+                        />
+                        {smartPicks.weather_available && smartPicks.weather
+                          ? `${smartPicks.weather.temperature_c}°C · ${smartPicks.weather.condition.toUpperCase()}`
+                          : "TIME-OF-DAY PICKS"}
+                      </span>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      {smartPicks.dishes.map((d) => {
+                        const pulsed = addedDishId === d.id;
+                        return (
+                          <div key={d.id} className="tg-card overflow-hidden rounded-2xl p-3.5 space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-sm text-text-primary">{d.name}</div>
+                                <div className="truncate text-xs text-text-secondary">{d.restaurant?.name || d.restaurant_id}</div>
+                              </div>
+                              <span className="shrink-0 text-sm font-bold text-text-primary">{formatRupees(d.price_paise)}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-secondary">
+                              <DietSymbol vegType={d.veg_type} size={12} />
+                              {d.jain_friendly && <JainMark size={11} />}
+                              <span>★ {d.rating}</span>
+                              <span>· {d.prep_minutes}m</span>
+                            </div>
+                            {d.suggestion_reasons && d.suggestion_reasons.length > 0 && (
+                              <div className="text-[11px] text-text-muted truncate">
+                                {d.suggestion_reasons[0]}
+                              </div>
+                            )}
+                            <button
+                              onClick={() => handleAddToCart(d.id)}
+                              className={`w-full rounded-xl py-1.5 text-xs font-semibold transition ${
+                                pulsed ? "bg-teal text-base" : "tg-btn-primary"
+                              }`}
+                            >
+                              {pulsed ? "✓ Added!" : "+ Add to cart"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
                 {/* Restaurant Image Grid */}
                 <section className="space-y-3">

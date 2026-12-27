@@ -327,6 +327,29 @@ def injection_audit(db: Session = Depends(get_db)) -> dict:
     return get_injection_audit(db)
 
 
+from app.services.recommendations import get_contextual_suggestions
+
+
+@router.get("/recommendations/contextual")
+def contextual_recommendations(
+    city: str = Query(default="Bengaluru"),
+    diet: str = Query(default="nonveg"),
+    allergens: Optional[list[str]] = Query(default=None),
+    max_price_paise: Optional[int] = Query(default=None, gt=0),
+    limit: int = Query(default=4, ge=1, le=12),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Weather & time-of-day picks, strictly filtered by diet and allergens."""
+    return get_contextual_suggestions(
+        db,
+        city=city,
+        diet=diet,
+        allergens=allergens,
+        max_price_paise=max_price_paise,
+        limit=limit,
+    )
+
+
 @router.get("/eval/latest")
 def latest_eval() -> dict:
     from app.services.evaluation import get_last_eval_result

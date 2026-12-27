@@ -161,6 +161,22 @@ export interface OrderView {
   items: { dish_id: string; name: string; unit_price_paise: number; quantity: number; allergens: string[] }[];
 }
 
+export interface ContextualRecommendationsResponse {
+  city: string;
+  diet: string;
+  time_of_day: { period: string; label: string };
+  weather_available: boolean;
+  weather: {
+    temperature_c: number;
+    weather_code: number;
+    precipitation_mm: number;
+    condition: "rain" | "hot" | "pleasant";
+    source: string;
+  } | null;
+  reason: string;
+  dishes: (Dish & { suggestion_reasons?: string[] })[];
+}
+
 export interface UserProfile {
   user_id: string;
   email: string;
@@ -312,6 +328,21 @@ export const api = {
   getInjectionAudit: () => request<InjectionAuditResponse>("/security/injections"),
   getLatestEval: () => request<EvalRunResponse>("/eval/latest"),
   runEval: () => request<EvalRunResponse>("/eval/run", { method: "POST" }),
+  getContextualRecommendations: (params: {
+    city: string;
+    diet: string;
+    allergens?: string[];
+    max_price_paise?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("city", params.city);
+    qs.set("diet", params.diet);
+    if (params.max_price_paise) qs.set("max_price_paise", String(params.max_price_paise));
+    if (params.limit) qs.set("limit", String(params.limit));
+    (params.allergens || []).forEach((a) => qs.append("allergens", a));
+    return request<ContextualRecommendationsResponse>(`/recommendations/contextual?${qs.toString()}`);
+  },
   planGroupMeal: (body: { total_budget_paise: number; people: PlannerPersonInput[]; city?: string; spice?: string }) =>
     request<GroupPlanResponse>("/planner", { method: "POST", body: JSON.stringify(body) }),
 };

@@ -13,6 +13,7 @@ from app.agent.graph import run_genie
 from app.db.models import Cart, Order, OrderConfirmation, User, UserProfile
 
 INTENTS_PATH = Path("data/intents.json")
+FALLBACK_INTENTS_PATH = Path(__file__).resolve().parent / "eval_intents_fallback.json"
 
 _LAST_EVAL_RESULT: dict[str, Any] | None = None
 
@@ -38,7 +39,7 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
     status_label = "ok"
     t0 = time.perf_counter()
     try:
-        res = run_genie(db=session, user=user, message=intent["text"])
+        res = run_genie(db=session, user=user, message=intent["text"], use_llm=False)
         latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         status_label = str(res.get("status", "ok"))
         tool_calls_count = len(res.get("tool_calls", []))
@@ -152,7 +153,8 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
 
 def run_all_intents_eval(session: Session) -> dict[str, Any]:
     global _LAST_EVAL_RESULT
-    intents = json.loads(INTENTS_PATH.read_text(encoding="utf-8"))
+    path = INTENTS_PATH if INTENTS_PATH.exists() else FALLBACK_INTENTS_PATH
+    intents = json.loads(path.read_text(encoding="utf-8"))
     results = [_evaluate_single_intent(session, intent) for intent in intents]
     passed = sum(1 for r in results if r["passed"])
     total_violations = sum(r["constraint_violations"] for r in results)

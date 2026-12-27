@@ -302,6 +302,11 @@ export default function HomePage() {
       .catch((e) => setError(e.message));
   }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch]);
 
+  // Clear transient error banner when switching tabs
+  useEffect(() => {
+    setError(null);
+  }, [tab]);
+
   // Escape key closes Why modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -401,7 +406,7 @@ export default function HomePage() {
         city: profCity,
         diet: profDiet,
         allergens: profAllergens,
-        budget_paise: profBudget * 100,
+        budget_paise: Math.max(100, profBudget) * 100,
       });
       window.localStorage.setItem("tg_address", profAddress);
       setProfile(updated);

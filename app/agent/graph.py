@@ -800,6 +800,7 @@ def run_genie(
     budget_paise: Optional[int] = None,
     last_restaurant_id: Optional[str] = None,
     last_dish_id: Optional[str] = None,
+    use_llm: bool = True,
 ) -> dict[str, Any]:
     profile = db.get(UserProfile, user.id)
 
@@ -874,14 +875,15 @@ def run_genie(
             )
 
     # Optional server-side Gemini polish (only when AI_PROVIDER=gemini and GEMINI_API_KEY is set)
-    polished = polish_reply_with_gemini(
-        user_message=message,
-        draft_reply=reply_text,
-        detected_language=detected_lang,
-        status=result.get("status", "ok"),
-    )
-    if polished:
-        reply_text = polished
+    if use_llm:
+        polished = polish_reply_with_gemini(
+            user_message=message,
+            draft_reply=reply_text,
+            detected_language=detected_lang,
+            status=result.get("status", "ok"),
+        )
+        if polished:
+            reply_text = polished
 
     # Always attach real backend safety validation trace
     eff_diet = _effective_diet(parsed_obj, profile_diet) if parsed_obj else profile_diet

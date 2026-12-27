@@ -267,6 +267,21 @@ def injection_audit(db: Session = Depends(get_db)) -> dict:
     return get_injection_audit(db)
 
 
+@router.get("/eval/latest")
+def latest_eval() -> dict:
+    from app.services.evaluation import get_last_eval_result
+
+    last = get_last_eval_result()
+    return last if last is not None else {"ran_at": None, "total": 40, "passed": 0, "failed": 0, "pass_rate_percent": 0.0, "results": []}
+
+
+@router.post("/eval/run")
+def execute_eval(db: Session = Depends(get_db)) -> dict:
+    from app.services.evaluation import run_all_intents_eval
+
+    return run_all_intents_eval(db)
+
+
 @router.post("/planner")
 def group_meal_planner(body: GroupPlanRequest, db: Session = Depends(get_db)) -> dict:
     """Build a single-restaurant group order fitting total budget and every person's constraints."""

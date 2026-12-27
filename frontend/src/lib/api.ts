@@ -54,6 +54,27 @@ export interface PlannerPersonInput {
   allergens: string[];
 }
 
+export interface EvalIntentRow {
+  id: number;
+  text: string;
+  city: string | null;
+  diet: string;
+  allergens: string[];
+  passed: boolean;
+  agent_status: string;
+  checks: string[];
+  notes: string;
+}
+
+export interface EvalRunResponse {
+  ran_at: string | null;
+  total: number;
+  passed: number;
+  failed: number;
+  pass_rate_percent: number;
+  results: EvalIntentRow[];
+}
+
 export interface GroupPlanResponse {
   restaurant: Restaurant;
   avg_rating: number;
@@ -251,6 +272,8 @@ export const api = {
     body: { message: string; pending_confirmation_token?: string | null; high_value_ack?: boolean }
   ) => request<ChatResponse>("/chat", { method: "POST", body: JSON.stringify(body) }, token),
   getInjectionAudit: () => request<InjectionAuditResponse>("/security/injections"),
+  getLatestEval: () => request<EvalRunResponse>("/eval/latest"),
+  runEval: () => request<EvalRunResponse>("/eval/run", { method: "POST" }),
   planGroupMeal: (body: { total_budget_paise: number; people: PlannerPersonInput[]; city?: string; spice?: string }) =>
     request<GroupPlanResponse>("/planner", { method: "POST", body: JSON.stringify(body) }),
 };

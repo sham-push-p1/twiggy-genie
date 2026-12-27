@@ -174,7 +174,9 @@ export default function HomePage() {
   // Saved theme & token
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("tg_theme");
-    if (savedTheme === "light") setDarkMode(false);
+    const isDark = savedTheme !== "light";
+    setDarkMode(isDark);
+    document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     const savedTok = window.localStorage.getItem("tg_token");
     if (savedTok) setToken(savedTok);
     const savedAddr = window.localStorage.getItem("tg_address");
@@ -185,6 +187,7 @@ export default function HomePage() {
     setDarkMode((prev) => {
       const next = !prev;
       window.localStorage.setItem("tg_theme", next ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", next ? "dark" : "light");
       return next;
     });
   };
@@ -279,14 +282,10 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const shell = darkMode ? "bg-obsidian-950 text-slate-100" : "bg-[#faf8f5] text-slate-900";
-  const card = darkMode
-    ? "bg-obsidian-850 border-obsidian-700 text-slate-100"
-    : "bg-white border-slate-200 text-slate-900";
-  const muted = darkMode ? "text-slate-400" : "text-slate-600";
-  const inputCls = darkMode
-    ? "bg-obsidian-900 border-obsidian-700 text-slate-100 placeholder:text-slate-500"
-    : "bg-white border-slate-300 text-slate-900 placeholder:text-slate-400";
+  const shell = "bg-base text-text-primary";
+  const card = "tg-card";
+  const muted = "text-text-secondary";
+  const inputCls = "bg-elevated border-border-subtle text-text-primary placeholder:text-text-muted";
 
   const showNotice = (msg: string) => {
     setError(null);
@@ -630,31 +629,31 @@ export default function HomePage() {
   if (!token) {
     return (
       <MotionConfig reducedMotion="user">
-        <div className={`min-h-screen ${shell} bg-obsidian-glow transition-colors`}>
+        <div className={`min-h-screen ${shell} tg-hero-bg transition-colors`}>
           <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
             <button onClick={() => setPublicView("landing")} className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-crimson-600 text-white shadow-lg shadow-crimson-900/40">
+              <span className="tg-btn-primary flex h-9 w-9 items-center justify-center rounded-xl">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <span className="font-serif text-xl font-bold tracking-tight">Twiggy Genie</span>
+              <span className="font-serif text-xl font-bold tracking-tight text-text-primary">Twiggy Genie</span>
             </button>
             <div className="flex items-center gap-2.5">
               <button
                 onClick={toggleTheme}
                 aria-label="Toggle theme"
-                className={`rounded-xl border p-2 ${card} hover:border-crimson-500`}
+                className="tg-btn-secondary rounded-xl p-2"
               >
                 {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
               <button
                 onClick={() => { setError(null); setPublicView("login"); }}
-                className={`rounded-xl px-3.5 py-2 text-sm font-semibold ${muted} hover:text-crimson-400`}
+                className="rounded-xl px-3.5 py-2 text-sm font-medium text-text-secondary transition hover:text-text-primary"
               >
                 Login
               </button>
               <button
                 onClick={() => { setError(null); setPublicView("signup"); }}
-                className="rounded-xl bg-crimson-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-crimson-900/40 transition hover:bg-crimson-500"
+                className="tg-btn-primary rounded-xl px-4 py-2 text-sm font-semibold"
               >
                 Sign Up
               </button>
@@ -666,35 +665,46 @@ export default function HomePage() {
               {/* Editorial Asymmetric Hero with Rotating Crossfade Food Photography */}
               <section className="grid items-center gap-10 lg:grid-cols-12">
                 <div className="space-y-6 lg:col-span-6">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-crimson-500/40 bg-crimson-600/10 px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-crimson-400">
-                    <Sparkles className="h-3.5 w-3.5" /> Six Indian Cities · MCP Powered
+                  <div className="tg-eyebrow inline-flex items-center gap-2 rounded-full border border-border-subtle bg-elevated px-3.5 py-1.5 text-text-secondary">
+                    <span className="tg-dot" style={{ backgroundColor: "var(--accent)" }} />
+                    Six Indian Cities · MCP Powered
                   </div>
-                  <h1 className="font-serif text-5xl font-bold leading-[1.08] tracking-tight md:text-6xl">
-                    Great food, ordered <span className="italic text-crimson-500">safely</span> by AI.
+                  <h1 className="tg-hero-h1 text-text-primary">
+                    Great food, ordered <em className="italic" style={{ color: "var(--accent)" }}>safely</em> by AI.
                   </h1>
-                  <p className={`max-w-lg text-base leading-relaxed ${muted}`}>
+                  <p className="max-w-lg text-[1.0625rem] leading-[1.65] text-text-secondary">
                     Tell Genie your diet, allergies, and budget in plain language. Every decision explains its rule, blocks planted prompt injections, and waits for your explicit confirmation.
                   </p>
                   <div className="flex flex-wrap gap-3">
                     <button
                       onClick={handleJudgeDemo}
                       disabled={loading}
-                      className="rounded-full bg-crimson-600 px-7 py-3.5 text-sm font-bold text-white shadow-xl shadow-crimson-900/40 transition hover:bg-crimson-500"
+                      className="tg-btn-primary rounded-full px-7 py-3.5 text-sm font-semibold"
                     >
                       {loading ? "Launching..." : "Order with Genie AI →"}
                     </button>
                     <button
                       onClick={() => { setError(null); setPublicView("signup"); }}
-                      className={`rounded-full border px-6 py-3.5 text-sm font-semibold transition hover:border-crimson-500 ${card}`}
+                      className="tg-btn-secondary rounded-full px-6 py-3.5 text-sm font-semibold"
                     >
                       Create Profile
                     </button>
                   </div>
-                  <div className={`flex flex-wrap gap-5 pt-2 text-xs font-semibold ${muted}`}>
-                    <span>120 Restaurants</span>
-                    <span>· 3,000 Dishes</span>
-                    <span>· 8/8 Injections Blocked</span>
-                    <span>· 40/40 Intents Passing</span>
+                  <div className="flex flex-wrap gap-2.5 pt-2">
+                    {[
+                      { label: "120 Restaurants", color: "var(--success)" },
+                      { label: "3,000 Dishes", color: "var(--success)" },
+                      { label: "8/8 Injections Blocked", color: "var(--success)" },
+                      { label: "40/40 Intents Passing", color: "var(--success)" },
+                    ].map((badge) => (
+                      <span
+                        key={badge.label}
+                        className="tg-badge-mono inline-flex items-center gap-2 rounded-full px-3 py-1"
+                      >
+                        <span className="tg-dot" style={{ backgroundColor: badge.color }} />
+                        {badge.label}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
@@ -750,11 +760,11 @@ export default function HomePage() {
                 className="space-y-8"
               >
                 <div className="space-y-2">
-                  <div className="flex items-center gap-3 text-xs font-bold uppercase tracking-widest text-crimson-400">
-                    <span className="h-px w-8 bg-crimson-500" />
+                  <div className="tg-eyebrow flex items-center gap-3 text-text-muted">
+                    <span className="h-px w-8 bg-border-strong" />
                     I. How it works
                   </div>
-                  <h2 className="font-serif text-3xl font-bold md:text-4xl">Three steps to a safe meal.</h2>
+                  <h2 className="tg-h2 text-text-primary">Three steps to a safe meal.</h2>
                 </div>
                 <div className="grid gap-5 md:grid-cols-3">
                   {[
@@ -762,15 +772,14 @@ export default function HomePage() {
                     { num: "02", title: "Review the verified preview", desc: "Every dish is checked live in PostgreSQL. See subtotal, 5% tax, ₹25 delivery, ETA, and clickable Why? explanations." },
                     { num: "03", title: "Confirm explicitly", desc: "Orders never place silently. Single-use SHA-256 confirmation plus an extra check above ₹2,000 keeps you in control." },
                   ].map((s) => (
-                    <motion.div
+                    <div
                       key={s.num}
-                      whileHover={reduced ? undefined : { y: -4 }}
-                      className={`rounded-3xl border p-7 transition hover:border-crimson-500/60 ${card}`}
+                      className="tg-card rounded-3xl p-7"
                     >
-                      <span className="font-serif text-3xl font-bold italic text-crimson-500">{s.num}</span>
-                      <h3 className="mt-3 font-serif text-xl font-bold">{s.title}</h3>
-                      <p className={`mt-2 text-sm leading-relaxed ${muted}`}>{s.desc}</p>
-                    </motion.div>
+                      <span className="font-mono text-sm font-medium text-text-muted">{s.num}</span>
+                      <h3 className="tg-h3 mt-3 text-text-primary">{s.title}</h3>
+                      <p className="mt-2 text-sm leading-relaxed text-text-secondary">{s.desc}</p>
+                    </div>
                   ))}
                 </div>
               </motion.section>
@@ -785,15 +794,15 @@ export default function HomePage() {
               >
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="space-y-2">
-                    <div className="flex items-center gap-3 text-xs font-bold uppercase tracking-widest text-crimson-400">
-                      <span className="h-px w-8 bg-crimson-500" />
+                    <div className="tg-eyebrow flex items-center gap-3 text-text-muted">
+                      <span className="h-px w-8 bg-border-strong" />
                       II. Featured kitchens
                     </div>
-                    <h2 className="font-serif text-3xl font-bold md:text-4xl">Top rated in Bengaluru</h2>
+                    <h2 className="tg-h2 text-text-primary">Top rated in Bengaluru</h2>
                   </div>
                   <button
                     onClick={handleJudgeDemo}
-                    className="rounded-full border border-crimson-500/50 px-5 py-2 text-xs font-bold text-crimson-400 transition hover:bg-crimson-600 hover:text-white"
+                    className="tg-btn-secondary rounded-full px-5 py-2 text-xs font-semibold"
                   >
                     Explore all 120 →
                   </button>
@@ -834,15 +843,15 @@ export default function HomePage() {
               </motion.section>
 
               {/* Footer */}
-              <footer className={`flex flex-wrap items-center justify-between gap-4 border-t pt-8 text-xs ${darkMode ? "border-obsidian-700" : "border-slate-200"} ${muted}`}>
+              <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-8 text-sm text-text-secondary">
                 <div>
-                  <span className="font-serif text-base font-bold text-crimson-500">Twiggy Genie</span>
+                  <span className="font-serif text-base font-semibold text-text-primary">Twiggy Genie</span>
                   <span className="ml-2">Built with FastAPI, PostgreSQL 16, LangGraph, Official MCP contract & Next.js.</span>
                 </div>
                 <button
                   onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
                   aria-label="Scroll to top"
-                  className={`rounded-full border p-2 ${card} hover:border-crimson-500`}
+                  className="tg-btn-secondary rounded-full p-2"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
@@ -954,22 +963,22 @@ export default function HomePage() {
     <MotionConfig reducedMotion="user">
       <div className={`min-h-screen pb-20 md:pb-8 ${shell} transition-colors`}>
         {/* Sticky Desktop & Mobile Header */}
-        <header className={`sticky top-0 z-30 border-b backdrop-blur-md ${darkMode ? "border-obsidian-700 bg-obsidian-950/90" : "border-slate-200 bg-white/90"}`}>
+        <header className="sticky top-0 z-30 border-b border-border-subtle bg-base/90 backdrop-blur-md">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
             <div className="flex items-center gap-3">
               <button onClick={() => { setDetailRestaurant(null); setTab("discover"); }} className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-crimson-600 text-white">
+                <span className="tg-btn-primary flex h-8 w-8 items-center justify-center rounded-xl">
                   <Sparkles className="h-4 w-4" />
                 </span>
-                <span className="font-serif text-lg font-bold tracking-tight">Twiggy Genie</span>
+                <span className="font-serif text-lg font-bold tracking-tight text-text-primary">Twiggy Genie</span>
               </button>
-              <nav className="hidden items-center gap-1 rounded-xl border border-obsidian-700/40 p-1 text-xs md:flex" aria-label="Main navigation">
+              <nav className="hidden items-center gap-1 rounded-xl border border-border-subtle bg-raised p-1 text-xs md:flex" aria-label="Main navigation">
                 {navItems.map(({ key, label }) => (
                   <button
                     key={key}
                     onClick={() => { setDetailRestaurant(null); setTab(key); }}
-                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                      tab === key ? "bg-crimson-600 text-white shadow-sm" : `${muted} hover:text-crimson-400`
+                    className={`rounded-lg px-2.5 py-1.5 font-medium transition ${
+                      tab === key ? "tg-btn-primary" : "text-text-secondary hover:text-text-primary"
                     }`}
                   >
                     {label}
@@ -979,22 +988,23 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              <button onClick={toggleTheme} aria-label="Toggle theme" className={`rounded-xl border p-2 ${card}`}>
+              <button onClick={toggleTheme} aria-label="Toggle theme" className="tg-btn-secondary rounded-xl p-2">
                 {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </button>
               {profile && (
-                <span className="hidden rounded-full bg-crimson-600/15 px-2.5 py-1 font-bold uppercase text-crimson-400 sm:inline">
+                <span className="tg-badge-mono hidden items-center gap-1.5 rounded-full px-2.5 py-1 sm:inline-flex">
+                  <span className="tg-dot" style={{ backgroundColor: "var(--success)" }} />
                   {profile.diet}
                 </span>
               )}
               <button
                 onClick={() => setCartOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-crimson-600 px-3 py-1.5 font-bold text-white shadow-md shadow-crimson-900/30 hover:bg-crimson-500"
+                className="tg-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold"
               >
                 <ShoppingBag className="h-3.5 w-3.5" />
                 <span>{cartCount}</span>
               </button>
-              <button onClick={handleLogout} aria-label="Logout" className={`hidden rounded-xl border p-2 sm:inline-flex ${card}`}>
+              <button onClick={handleLogout} aria-label="Logout" className="tg-btn-secondary hidden rounded-xl p-2 sm:inline-flex">
                 <LogOut className="h-3.5 w-3.5" />
               </button>
             </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import {
@@ -260,22 +260,47 @@ export default function HomePage() {
 
   // Dishes for selected / detail restaurant
   const activeRestForMenu = detailRestaurant || selectedRestaurant;
+  const allowedDietOptions = useMemo(() => {
+    const d = profile?.diet || "nonveg";
+    if (d === "jain") return ["jain"];
+    if (d === "veg") return ["veg", "jain"];
+    if (d === "eggetarian") return ["eggetarian", "veg", "jain"];
+    return ["nonveg", "eggetarian", "veg", "jain"];
+  }, [profile?.diet]);
+
+  const effectiveDietFilter = allowedDietOptions.includes(dietFilter)
+    ? dietFilter
+    : (profile?.diet || "nonveg");
+
+  const effectiveAllergenFilters = useMemo(() => {
+    return Array.from(new Set([...(profile?.allergens || []), ...allergenFilters]));
+  }, [profile?.allergens, allergenFilters]);
+
+  const visibleDishes = useMemo(() => {
+    return dishes.filter((d) => {
+      if (effectiveDietFilter === "jain") return d.veg_type === "veg" && d.jain_friendly;
+      if (effectiveDietFilter === "veg") return d.veg_type === "veg";
+      if (effectiveDietFilter === "eggetarian") return d.veg_type === "veg" || d.veg_type === "egg";
+      return true;
+    });
+  }, [dishes, effectiveDietFilter]);
+
   useEffect(() => {
-    if (!activeRestForMenu) {
+    if (!activeRestForMenu || (token && !profile)) {
       setDishes([]);
       return;
     }
     api
       .listDishes({
         restaurant_id: activeRestForMenu.id,
-        diet: dietFilter,
-        allergens: allergenFilters,
+        diet: effectiveDietFilter,
+        allergens: effectiveAllergenFilters,
         spice: spiceFilter || undefined,
         search: dishSearch || undefined,
       })
       .then(setDishes)
       .catch((e) => setError(e.message));
-  }, [activeRestForMenu, dietFilter, allergenFilters, spiceFilter, dishSearch]);
+  }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch]);
 
   // Escape key closes Why modal
   useEffect(() => {
@@ -381,6 +406,8 @@ export default function HomePage() {
       window.localStorage.setItem("tg_address", profAddress);
       setProfile(updated);
       setCityFilter(profCity);
+      setDietFilter(updated.diet || "nonveg");
+      setAllergenFilters(updated.allergens || []);
       showNotice("Profile saved! Guardrails updated.");
     } catch (err) {
       setError((err as Error).message);
@@ -1028,7 +1055,7 @@ export default function HomePage() {
             detailRestaurant ? (
               <RestaurantDetail
                 restaurant={detailRestaurant}
-                dishes={dishes}
+                dishes={visibleDishes}
                 darkMode={darkMode}
                 onBack={() => setDetailRestaurant(null)}
                 onAddDish={handleAddToCart}
@@ -1170,11 +1197,17 @@ export default function HomePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <select value={dietFilter} onChange={(e) => setDietFilter(e.target.value)} className={`rounded-xl border px-2.5 py-1.5 ${inputCls}`}>
-                      <option value="nonveg">Diet: Non-veg (All)</option>
-                      <option value="veg">Veg</option>
-                      <option value="jain">Jain</option>
-                      <option value="eggetarian">Eggetarian</option>
+                    <select
+                      value={effectiveDietFilter}
+                      onChange={(e) => setDietFilter(e.target.value)}
+                      disabled={allowedDietOptions.length === 1}
+                      aria-label="Diet preference filter"
+                      className={`rounded-xl border px-2.5 py-1.5 ${inputCls} ${allowedDietOptions.length === 1 ? "opacity-80 cursor-not-allowed" : ""}`}
+                    >
+                      {allowedDietOptions.includes("nonveg") && <option value="nonveg">Diet: Non-veg (All)</option>}
+                      {allowedDietOptions.includes("eggetarian") && <option value="eggetarian">Diet: Eggetarian</option>}
+                      {allowedDietOptions.includes("veg") && <option value="veg">Diet: Veg only</option>}
+                      {allowedDietOptions.includes("jain") && <option value="jain">Diet: Jain only</option>}
                     </select>
                     <div className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 ${inputCls}`}>
                       <span>Spice: <strong>{spiceLevel === 0 ? "Any" : spiceLevel <= 2 ? `Mild (${spiceLevel})` : `Spicy (${spiceLevel})`}</strong></span>
@@ -1205,8 +1238,16 @@ export default function HomePage() {
                     ))}
                   </div>
 
+                  {visibleDishes.length === 0 ? (
+                    <div className={`rounded-2xl border p-6 text-center text-sm ${card} ${muted}`}>
+                      No dishes at this restaurant match your{" "}
+                      <span className="font-semibold text-text-primary">{effectiveDietFilter.toUpperCase()}</span>{" "}
+                      {effectiveAllergenFilters.length > 0 ? `& allergen (${effectiveAllergenFilters.join(", ")}) ` : ""}
+                      preferences. Try another restaurant.
+                    </div>
+                  ) : (
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {dishes.map((d) => {
+                    {visibleDishes.map((d) => {
                       const pulsed = addedDishId === d.id;
                       return (
                         <motion.div
@@ -1259,6 +1300,7 @@ export default function HomePage() {
                       );
                     })}
                   </div>
+                  )}
                 </section>
               </div>
             )

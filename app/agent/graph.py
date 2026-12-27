@@ -107,6 +107,10 @@ def _build_graph(tool_runner: ToolRunner):
 
     def route_after_parse(state: GenieState) -> str:
         parsed = state["parsed"]
+        if parsed.kind == "greeting":
+            return "greeting"
+        if parsed.kind == "view_cart":
+            return "view_cart"
         if parsed.kind == "clarify":
             return "clarify"
         if parsed.kind == "confirm":
@@ -122,6 +126,36 @@ def _build_graph(tool_runner: ToolRunner):
         if parsed.unsupported_allergens:
             return "refuse_unsupported"
         return "search"
+
+    def node_greeting(state: GenieState) -> GenieState:
+        return {
+            "status": "ok",
+            "tool_calls": [],
+            "needs_confirmation": False,
+            "clarifying_question": False,
+            "refused": False,
+            "reply": "Hey! Welcome to Twiggy Genie. What are you craving today?",
+        }
+
+    def node_view_cart(state: GenieState) -> GenieState:
+        calls = list(state.get("tool_calls", []))
+        calls.append("view_cart")
+        cart_view = tool_runner("view_cart", {})
+        items = cart_view.get("items", [])
+        if not items:
+            return {
+                "tool_calls": calls,
+                "status": "ok",
+                "reply": "Your cart is currently empty. Tell me what you'd like to eat!",
+            }
+        summary = ", ".join(f"{i['quantity']}x {i['name']}" for i in items)
+        total = _format_rupees(cart_view["bill"]["total_paise"]) if cart_view.get("bill") else "₹0.00"
+        rest_name = cart_view["restaurant"]["name"] if cart_view.get("restaurant") else ""
+        return {
+            "tool_calls": calls,
+            "status": "ok",
+            "reply": f"Your cart ({rest_name}) has: {summary}. Total: {total}.",
+        }
 
     def node_modify_qty(state: GenieState) -> GenieState:
         parsed = state["parsed"]
@@ -591,11 +625,37 @@ def _build_graph(tool_runner: ToolRunner):
             )
         except ServiceError as exc:
             is_budget = exc.code.value == "BUDGET_EXCEEDED"
+            is_one_rest = exc.code.value == "ONE_RESTAURANT_ONLY"
             hv_note = (
                 " Note: the estimated total also exceeds ₹2,000 and would require high-value acknowledgement."
                 if requires_hv
                 else ""
             )
+            if is_one_rest:
+                cur_rid = exc.details.get("cart_restaurant_id", "another restaurant")
+                return {
+                    "tool_calls": calls,
+                    "status": "cart_conflict",
+                    "refused": False,
+                    "error": exc.to_dict(),
+                    "alternatives": [chosen] + alts,
+                    "selected_dish": chosen,
+                    "needs_confirmation": False,
+                    "decision_reasons": [
+                        _reason(
+                            "one_restaurant_only",
+                            "Different restaurant in cart",
+                            f"Your cart has items from {cur_rid}. {chosen['name']} is from {chosen['restaurant']['name']}.",
+                            code="ONE_RESTAURANT_ONLY",
+                            same_restaurant_alternative=chosen,
+                        )
+                    ],
+                    "reply": (
+                        f"Your cart currently has items from {cur_rid}. "
+                        f"I found {chosen['name']} ({_format_rupees(chosen['price_paise'])}) from {chosen['restaurant']['name']}. "
+                        f"Would you like to keep your current cart, or clear it and switch to {chosen['restaurant']['name']}?"
+                    ),
+                }
             reasons: list[dict[str, Any]] = []
             same_rest_alts = [d for d in alts if d["restaurant_id"] == chosen["restaurant_id"]]
             closest_same = min(same_rest_alts, key=lambda d: d["price_paise"]) if same_rest_alts else None
@@ -695,6 +755,8 @@ def _build_graph(tool_runner: ToolRunner):
 
     graph = StateGraph(GenieState)
     graph.add_node("parse", node_parse)
+    graph.add_node("greeting", node_greeting)
+    graph.add_node("view_cart", node_view_cart)
     graph.add_node("clarify", node_clarify)
     graph.add_node("confirm", node_confirm)
     graph.add_node("modify_qty", node_modify_qty)
@@ -709,6 +771,8 @@ def _build_graph(tool_runner: ToolRunner):
         "parse",
         route_after_parse,
         {
+            "greeting": "greeting",
+            "view_cart": "view_cart",
             "clarify": "clarify",
             "confirm": "confirm",
             "modify_qty": "modify_qty",
@@ -719,7 +783,7 @@ def _build_graph(tool_runner: ToolRunner):
             "search": "search",
         },
     )
-    for terminal in ("clarify", "confirm", "modify_qty", "swap", "cancel", "order_status", "refuse_unsupported", "search"):
+    for terminal in ("greeting", "view_cart", "clarify", "confirm", "modify_qty", "swap", "cancel", "order_status", "refuse_unsupported", "search"):
         graph.add_edge(terminal, END)
 
     return graph.compile()

@@ -6,6 +6,16 @@ from typing import Optional
 from app.agent.language import detect_language, normalize_multilingual_text
 from app.importer.normalise import UnknownAllergen, normalise_allergen
 
+GREETING_PATTERNS = [
+    r"^\s*(?:hi+|hello+|hey+|hlo|yo|sup|namaste|vanakkam|good\s+(?:morning|afternoon|evening|night)|howdy)\s*[!.?,]*\s*$",
+    r"^\s*(?:thanks?|thank\s+you|thx|bye|goodbye|ok+|okay)\s*[!.?,]*\s*$",
+]
+
+VIEW_CART_PATTERNS = [
+    r"\b(?:view|show|check|open|see|what(?:'s| is)\s+in)\s+(?:my\s+)?cart\b",
+    r"^\s*my\s+cart\s*[?.!]*\s*$",
+]
+
 AMBIGUOUS_PATTERNS = [
     r"^\s*something\s+(nice|good|tasty|yummy)\s*[.?!]*\s*$",
     r"^\s*surprise\s+me\s*[.?!]*\s*$",
@@ -154,6 +164,12 @@ def parse_intent(
     lang = detect_language(text)
     normalized_text = normalize_multilingual_text(text, lang)
     low = normalized_text.strip().lower()
+
+    if any(re.search(p, low) for p in GREETING_PATTERNS):
+        return ParsedIntent(kind="greeting", raw_text=text, language=lang)
+
+    if any(re.search(p, low) for p in VIEW_CART_PATTERNS):
+        return ParsedIntent(kind="view_cart", raw_text=text, language=lang)
 
     if any(re.search(p, low) for p in CANCEL_PATTERNS):
         oid_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", low)

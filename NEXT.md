@@ -43,6 +43,11 @@
 - **Live Prompt-Injection Shield** (`app/services/injection.py`, `GET /api/security/injections`, Shield tab + Browse badges): scans all 120 restaurants server-side, detects and blocks all 8 planted attacks (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), never exposes raw description text.
 - **Budget-aware Group Meal Planner** (`app/services/planner.py`, `POST /api/planner`, Meal Planner tab): builds a single-restaurant order fitting total budget (including 5% tax half-up + ₹25 delivery), respects every person's diet & allergens, explains trade-offs, and loads into the cart in one click.
 
+## Phase 11: Deployment & Submission Polish (Done)
+- Added root `Dockerfile` and `.dockerignore` for FastAPI (`/api` + `/mcp`) deployment on Render/Railway/Fly.io.
+- Updated `app/importer/load_dataset.py` to detect and log all 8 blocked prompt injections at import time (never printing raw description text).
+- Updated `README.md` with MCP elicitation limits note, 40/40 eval summary, deployment guide (backend + remote `/mcp` + Vercel frontend), and 2–3 minute judge demo script.
+
 ## Verification Status (all green)
 - Dataset importer: 120 restaurants, 3000 dishes accepted, 0 rejected (verified idempotent across 2 runs)
 - `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py tests_features.py -v`: **28 passed** (19.08s)

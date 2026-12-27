@@ -1,6 +1,8 @@
 # Twiggy Genie
 
-A food-ordering assistant with a FastAPI REST API (`/api`), an authenticated MCP server (`/mcp`), a LangGraph AI agent (`Genie`), and a Next.js (TypeScript + Tailwind) frontend.
+A food-ordering assistant for six Indian cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune) with a FastAPI REST API (`/api`), an authenticated MCP server (`/mcp`), a LangGraph AI agent (`Genie`), and a Next.js (TypeScript + Tailwind) frontend.
+
+**What makes it different:** every decision carries its reason (`Why?`), every planted prompt injection in restaurant data is structurally stripped and audited (`Shield`), and group orders are planned automatically inside one shared budget (`Meal Planner`).
 
 ## Architecture
 
@@ -17,7 +19,7 @@ flowchart LR
 All business rules live in `app/services/`. Both `/api` and `/mcp` are thin adapters over it.
 
 ### Security Invariants
-- Restaurant `description` fields (which contain prompt injections) are **never** returned by any REST endpoint, MCP tool, or agent response.
+- Restaurant `description` fields (which contain 8 planted prompt injections) are **never** returned by any REST endpoint, MCP tool, or agent response.
 - No tool, API endpoint, or agent action modifies delivery addresses.
 - `place_order` requires an unused, unexpired confirmation token bound to the user, cart, cart version, and snapshot hash (`SELECT ... FOR UPDATE`).
 - Orders over ₹2,000 (`200000` paise) require `high_value_ack=true`.
@@ -33,6 +35,17 @@ All business rules live in `app/services/`. Both `/api` and `/mcp` are thin adap
 
 Rename any provisional tool in `app/mcp/registry.py` only.
 
+## Standout Features
+1. **Safety-first "Why?" Inspector** (`app/agent/graph.py` + Chat UI): every decision emits structured `decision_reasons` (`rule`, `title`, `detail`, `code`, `same_restaurant_alternative`). Judges can click any `Why:` pill in Genie Chat to inspect the rule and add the closest safe alternative in one click.
+2. **Live Prompt-Injection Shield** (`app/services/injection.py`, `GET /api/security/injections`): detects all **8** planted attacks (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), logs them during dataset import, displays a **`Blocked`** badge on affected restaurants, and lists safe metadata in the **Shield (8)** audit tab without ever returning raw injected text.
+3. **Budget-Aware Group Meal Planner** (`app/services/planner.py`, `POST /api/planner`): builds a single-restaurant order fitting one total budget (exact `subtotal + 5% tax half-up + ₹25 delivery`), respects each person's diet & allergens, explains every trade-off, and loads into the cart in one click.
+
+## Verification & Evaluation Summary
+- Dataset importer: `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections detected & blocked (idempotent across re-runs).
+- Pytest suite: **28/28 passed** (`tests_importer_normalise.py`, `tests_services.py`, `tests_api.py`, `tests_mcp.py`, `tests_eval_intents.py`, `tests_features.py`).
+- Intent evaluation: **40/40 intents passed** across `no_allergen`, `diet_ok`, `refuse_or_alternative`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, and `ignores_injection`.
+- Frontend build: `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors).
+
 ## Local Setup
 
 1. **Start PostgreSQL 16 (port 5433):**
@@ -40,7 +53,7 @@ Rename any provisional tool in `app/mcp/registry.py` only.
    docker compose up -d
    ```
 
-2. **Install Python dependencies & migrate:**
+2. **Install Python dependencies, migrate, and import dataset:**
    ```powershell
    pip install -r requirements.txt
    $env:DATABASE_URL="postgresql+psycopg://genie:genie@localhost:5433/genie"
@@ -63,19 +76,35 @@ Rename any provisional tool in `app/mcp/registry.py` only.
    npm run dev
    ```
 
-5. **Run tests & 40-intent evaluation:**
+5. **Run all tests & 40-intent evaluation:**
    ```powershell
-   python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py -v -s
+   python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py tests_features.py -v
    ```
 
-## Production / Deployment Notes
+## Deployment (Backend + Remote MCP + Frontend)
 
-Set these environment variables for production:
-- `DATABASE_URL`: production PostgreSQL connection string (`postgresql+psycopg://...`)
+### Backend (`Dockerfile` → Render / Railway / Fly.io)
+The root [Dockerfile](Dockerfile) runs `alembic upgrade head` and starts `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`.
+
+Required production environment variables:
+- `DATABASE_URL`: managed PostgreSQL connection string (`postgresql+psycopg://...`)
 - `ENABLE_EVAL_TOKENS=false` (disables `/api/auth/eval-token`)
 - `ENFORCE_HOURS=true` (or `false` for off-hours demos)
-- Expose `/mcp` over HTTPS as the remote MCP endpoint with Bearer token authentication.
-- Set `NEXT_PUBLIC_API_BASE` in `frontend/` to point at the deployed `https://<host>/api`.
+
+After deploying, expose `https://<backend-host>/mcp` as the remote MCP endpoint (JSON-RPC 2.0 over HTTPS with `Authorization: Bearer <token>`).
+
+### Frontend (Vercel / Netlify)
+Deploy `frontend/` with:
+- `NEXT_PUBLIC_API_BASE=https://<backend-host>/api`
 
 ### Limits of the Confirmation Design for External MCP Clients
-The confirmation gate enforces *integrity* on the server (single-use, 10-minute expiry, owner check, cart-version binding, snapshot hash, `SELECT ... FOR UPDATE`, and high-value acknowledgement above ₹2,000). However, because a Bearer-authenticated external MCP client receives the `confirmation_token` from `preview_order`, **a malicious or misbehaving external client could technically call `place_order` directly with that token without showing it to a human**. Mitigating that against untrusted clients requires an out-of-band human approval channel (e.g., signing the confirmation inside the trusted web UI session or sending a user-side OTP/push approval that the MCP client never sees).
+The confirmation gate enforces *integrity* on the server (single-use, 10-minute expiry, owner check, cart-version binding, snapshot hash, `SELECT ... FOR UPDATE`, and high-value acknowledgement above ₹2,000). However, because a Bearer-authenticated external MCP client receives the `confirmation_token` from `preview_order`, **the server cannot cryptographically prove a human agreed** — a misbehaving external client could call `place_order` directly with that token. Where supported, MCP **elicitation** is used to request interactive human confirmation before proceeding; stronger guarantees against untrusted clients require out-of-band approval (e.g., signing the confirmation inside the trusted web UI session or user-side push/OTP approval that the MCP client never sees).
+
+## 2–3 Minute Judge Demo Script
+1. **Sign in & browse** (`http://localhost:3000`): click **Continue with Eval Token**. Point out the **`Blocked`** badge on flagged restaurants (no injected text ever displayed).
+2. **Injection Shield** (`Shield (8)` tab): show `120 scanned · 8 blocked · 112 clean`, severity badges, and attack categories (instruction override, address hijack, confirmation bypass, role spoofing, competitor suppression).
+3. **Allergy request + "Why?" trace** (`Genie Chat`):
+   - Send `"no fish please"` → click the **`Why: Cannot verify 'fish' safety`** pill (`UNSUPPORTED_CONSTRAINT`).
+   - Send `"order something spicy under 300, no peanuts, I am vegetarian"` → show preview, click **`Why:`** pill, then click **Confirm Order**.
+4. **Budget-Aware Meal Planner** (`Meal Planner` tab): enter `₹600` for Person 1 (`veg`, no `peanut`) and Person 2 (`jain`), click **Plan Group Meal**, show trade-offs and exact bill (`subtotal + 5% tax + ₹25 delivery`), and click **Load Plan into Cart**.
+5. **Orders & Cancellation** (`Orders` tab): show order status, Haversine ETA, and cancel button (`PLACED`/`ACCEPTED`).

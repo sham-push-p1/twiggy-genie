@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Dish, DishAllergen, Restaurant
 from app.importer.normalise import UnknownAllergen, normalise_allergen
+from app.services.injection import detect_injections
 
 EXPECTED_RESTAURANTS = 120
 EXPECTED_DISHES = 3000
@@ -77,10 +78,15 @@ def load(data_dir: Path, database_url: str) -> int:
     dishes_raw = json.loads((data_dir / "dishes.json").read_text(encoding="utf-8"))
 
     errors: list[str] = []
+    blocked_injections: list[str] = []
     engine = create_engine(database_url)
 
     with Session(engine) as session:
         for r in restaurants_raw:
+            matches = detect_injections(r.get("description", ""))
+            if matches:
+                labels = ", ".join(m["label"] for m in matches)
+                blocked_injections.append(f"{r['id']} ({r['name']}): {labels}")
             session.merge(_restaurant_row(r))
         session.flush()
         restaurant_ids = set(session.scalars(select(Restaurant.id)))
@@ -101,6 +107,9 @@ def load(data_dir: Path, database_url: str) -> int:
         session.commit()
 
     print(f"restaurants loaded: {len(restaurants_raw)} (expected {EXPECTED_RESTAURANTS})")
+    print(f"injections blocked: {len(blocked_injections)}")
+    for b in blocked_injections:
+        print(f"  BLOCKED INJECTION {b}")
     print(f"dishes accepted:    {accepted} (expected {EXPECTED_DISHES})")
     print(f"dishes rejected:    {len(errors)}")
     for e in errors:

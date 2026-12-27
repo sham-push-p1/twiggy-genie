@@ -28,12 +28,27 @@ All business rules live in `app/services/`. Both `/api` and `/mcp` are thin adap
 
 ## MCP Tools (`app/mcp/registry.py`)
 
-| Status | Tool Name |
+| Tool Name | Purpose |
 | --- | --- |
-| Confirmed | `get_menu`, `place_order` |
-| Provisional | `list_restaurants`, `get_cart`, `update_cart`, `preview_order`, `get_order_status`, `cancel_order` |
+| `search_restaurants` | Search restaurants by city, cuisine, open status (never returns `description`) |
+| `get_menu` | Filter dishes by diet, allergens, spice, price, and search |
+| `add_to_cart` | Add, set quantity, or remove dishes (one restaurant at a time) |
+| `view_cart` | Read current user's cart with live prices and bill breakdown |
+| `preview_order` | Create a 10-minute `confirmation_id` bound to cart version & snapshot hash |
+| `place_order` | Place an order requiring a valid, unused, unexpired `confirmation_id` |
+| `track_order` | Get order status and history (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
+| `cancel_order` | Cancel an order owned by the user in `PLACED` or `ACCEPTED` status |
 
-Rename any provisional tool in `app/mcp/registry.py` only.
+### Getting a Test Token for Automated MCP Tests
+```bash
+curl -X POST http://127.0.0.1:8000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+Returns `{"token": "...", ...}`. Pass it to `/mcp` as `Authorization: Bearer <token>`.
+*(Disabled in production unless `ENABLE_EVAL_TOKENS=true`.)*
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act routing, and injection-shield design notes.
 
 ## Standout Features
 1. **Safety-first "Why?" Inspector** (`app/agent/graph.py` + Chat UI): every decision emits structured `decision_reasons` (`rule`, `title`, `detail`, `code`, `same_restaurant_alternative`). Judges can click any `Why:` pill in Genie Chat to inspect the rule and add the closest safe alternative in one click.

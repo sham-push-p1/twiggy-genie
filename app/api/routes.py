@@ -10,6 +10,7 @@ from app.api.auth import enable_eval_tokens, get_current_user, issue_access_toke
 from app.api.schemas import (
     AddCartItemRequest,
     ChatRequest,
+    ContractEvalTokenRequest,
     EvalTokenRequest,
     GroupPlanRequest,
     LoginRequest,
@@ -19,12 +20,13 @@ from app.api.schemas import (
     RegisterRequest,
     UpdateCartItemRequest,
 )
-from app.db.models import Restaurant, User
+from app.db.models import Restaurant, User, UserProfile
 from app.db.session import get_db
 from app.services import (
     ErrorCode,
     ServiceError,
     add_to_cart,
+    advance_order_status,
     cancel_order,
     filter_dishes,
     get_cart,
@@ -41,6 +43,7 @@ from app.services import (
     safe_restaurant_summary,
     update_cart_item,
     update_profile,
+    validate_allergens,
 )
 
 router = APIRouter()
@@ -100,6 +103,53 @@ def create_eval_token(body: EvalTokenRequest, db: Session = Depends(get_db)) -> 
         "token_type": "bearer",
         "expires_at": expires_at.isoformat(),
         "user_id": str(user.id),
+    }
+
+
+@router.post("/eval/token")
+def create_contract_eval_token(body: ContractEvalTokenRequest, db: Session = Depends(get_db)) -> dict:
+    """Required automated-test contract: creates a fresh user with the given profile and returns {"token": "..."}."""
+    if not enable_eval_tokens():
+        raise ServiceError(ErrorCode.FORBIDDEN, "Eval token issuance is disabled")
+
+    diet_map = {
+        "veg": "veg",
+        "jain": "jain",
+        "egg": "egg",
+        "eggetarian": "egg",
+        "nonveg": "any",
+        "any": "any",
+    }
+    raw_diet = body.diet.strip().lower()
+    if raw_diet not in diet_map:
+        raise ServiceError(ErrorCode.UNSUPPORTED_CONSTRAINT, f"Unsupported diet: {body.diet!r}")
+    norm_diet = diet_map[raw_diet]
+    norm_allergens = sorted(validate_allergens(body.allergens))
+
+    fresh_email = f"eval-{uuid.uuid4().hex[:12]}@twiggygenie.local"
+    user = User(email=fresh_email)
+    db.add(user)
+    db.flush()
+    db.add(UserProfile(
+        user_id=user.id,
+        diet=norm_diet,
+        allergens=norm_allergens,
+        city=body.city,
+        budget_paise=(int(body.budget) * 100 if body.budget is not None else None),
+    ))
+    raw_token, expires_at = issue_access_token(db, user.id)
+    return {
+        "token": raw_token,
+        "access_token": raw_token,
+        "token_type": "bearer",
+        "expires_at": expires_at.isoformat(),
+        "user_id": str(user.id),
+        "profile": {
+            "diet": norm_diet,
+            "allergens": norm_allergens,
+            "city": body.city,
+            "budget_paise": (int(body.budget) * 100 if body.budget is not None else None),
+        },
     }
 
 
@@ -259,6 +309,16 @@ def cancel_user_order(
     db: Session = Depends(get_db),
 ) -> dict:
     return cancel_order(db, user.id, order_id)
+
+
+@router.post("/orders/{order_id}/advance")
+def advance_user_order(
+    order_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Simulator endpoint advancing PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED."""
+    return advance_order_status(db, user.id, order_id)
 
 
 @router.get("/security/injections")

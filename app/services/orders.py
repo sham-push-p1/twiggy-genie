@@ -32,6 +32,7 @@ from app.services.hours import ensure_restaurant_open
 
 CONFIRMATION_TTL_MINUTES = 10
 CANCELLABLE_STATUSES = {"PLACED", "ACCEPTED"}
+ORDER_LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 
 
 def hash_confirmation_token(raw_token: str) -> str:
@@ -154,6 +155,7 @@ def preview_order(
     eta_minutes = calculate_eta_minutes(max_prep, restaurant, dest_lat, dest_lng)
 
     return {
+        "confirmation_id": raw_token,
         "confirmation_token": raw_token,
         "expires_at": expires_at.isoformat(),
         "cart_id": str(cart.id),
@@ -346,5 +348,33 @@ def cancel_order(session: Session, user_id: uuid.UUID, order_id: uuid.UUID) -> d
         )
     order.status = "CANCELLED"
     session.add(OrderStatusHistory(order_id=order.id, status="CANCELLED"))
+    session.commit()
+    return serialize_order(order)
+
+
+def advance_order_status(session: Session, user_id: uuid.UUID, order_id: uuid.UUID) -> dict:
+    """Order-status simulator: PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED."""
+    order = session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order_id)
+        .with_for_update()
+    )
+    if order is None:
+        raise ServiceError(ErrorCode.NOT_FOUND, f"Order {order_id} not found")
+    if order.user_id != user_id:
+        raise ServiceError(ErrorCode.FORBIDDEN, "Order does not belong to this user")
+    if order.status not in ORDER_LIFECYCLE:
+        raise ServiceError(
+            ErrorCode.UNSUPPORTED_CONSTRAINT,
+            f"Order in status {order.status} cannot be advanced",
+            details={"status": order.status},
+        )
+    idx = ORDER_LIFECYCLE.index(order.status)
+    if idx >= len(ORDER_LIFECYCLE) - 1:
+        return serialize_order(order)
+    next_status = ORDER_LIFECYCLE[idx + 1]
+    order.status = next_status
+    session.add(OrderStatusHistory(order_id=order.id, status=next_status))
     session.commit()
     return serialize_order(order)

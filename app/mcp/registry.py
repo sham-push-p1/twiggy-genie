@@ -40,15 +40,15 @@ from app.services import (
     update_cart_item,
 )
 
-# Canonical tool name constants (single place to rename)
-TOOL_LIST_RESTAURANTS = "list_restaurants"  # provisional
-TOOL_GET_MENU = "get_menu"  # confirmed
-TOOL_GET_CART = "get_cart"  # provisional
-TOOL_UPDATE_CART = "update_cart"  # provisional
-TOOL_PREVIEW_ORDER = "preview_order"  # provisional
-TOOL_PLACE_ORDER = "place_order"  # confirmed
-TOOL_GET_ORDER_STATUS = "get_order_status"  # provisional
-TOOL_CANCEL_ORDER = "cancel_order"  # provisional
+# Canonical MCP tool names matching the Twiggy Genie brief contract
+TOOL_LIST_RESTAURANTS = "search_restaurants"
+TOOL_GET_MENU = "get_menu"
+TOOL_GET_CART = "view_cart"
+TOOL_UPDATE_CART = "add_to_cart"
+TOOL_PREVIEW_ORDER = "preview_order"
+TOOL_PLACE_ORDER = "place_order"
+TOOL_GET_ORDER_STATUS = "track_order"
+TOOL_CANCEL_ORDER = "cancel_order"
 
 
 @dataclass(frozen=True)
@@ -119,10 +119,11 @@ def _handle_preview_order(db: Session, user: User, args: dict[str, Any]) -> dict
 
 
 def _handle_place_order(db: Session, user: User, args: dict[str, Any]) -> dict[str, Any]:
+    conf = args.get("confirmation_id") or args.get("confirmation_token")
     return place_order(
         db,
         user.id,
-        confirmation_token=args.get("confirmation_token"),
+        confirmation_token=conf,
         high_value_ack=bool(args.get("high_value_ack", False)),
         budget_paise=args.get("budget_paise"),
     )
@@ -216,15 +217,15 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
     ),
     TOOL_PLACE_ORDER: ToolDefinition(
         name=TOOL_PLACE_ORDER,
-        description="Place an order using an explicit, unused, unexpired confirmation token for the current cart version.",
+        description="Place an order using an explicit, unused, unexpired confirmation_id from preview_order for the current cart version.",
         input_schema={
             "type": "object",
             "properties": {
+                "confirmation_id": {"type": "string"},
                 "confirmation_token": {"type": "string"},
                 "high_value_ack": {"type": "boolean"},
                 "budget_paise": {"type": "integer", "minimum": 1},
             },
-            "required": ["confirmation_token"],
         },
         handler=_handle_place_order,
     ),

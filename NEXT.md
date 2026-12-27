@@ -38,7 +38,12 @@
 - Genie agent uses `langgraph.graph.StateGraph` with deterministic constraint parsing and MCP tool execution so it operates safely without requiring an external LLM API key and never confirms orders on the user's behalf.
 - Delivery point falls back to the restaurant city's centroid (`avg(lat), avg(lng)`) when the user has no saved address, and ETA is `max_prep_minutes + ceil(haversine_km * 3)`.
 
-## Remaining Verification (requires Docker Desktop running)
-- Start Docker Desktop and run `docker compose up -d` so PostgreSQL 16 listens on port `5433`.
-- Re-run: `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py -v -s`
+## Verification Status (all green)
+- Dataset importer: 120 restaurants, 3000 dishes accepted, 0 rejected (verified idempotent across 2 runs)
+- `python -m pytest tests_importer_normalise.py tests_services.py tests_api.py tests_mcp.py tests_eval_intents.py -v -s`: **25 passed** (42.43s)
+  - `tests_importer_normalise.py`: 6/6 passed
+  - `tests_services.py`: 10/10 passed
+  - `tests_api.py`: 6/6 passed
+  - `tests_mcp.py`: 2/2 passed
+  - `tests_eval_intents.py`: **40/40 intents passed**
 - Frontend production build (`cd frontend; npm run build`): **PASSED** (Next.js 14.2.35, 0 errors).

@@ -401,14 +401,22 @@ def _build_graph(tool_runner: ToolRunner):
                 {"budget_paise": budget_paise if (budget_paise and parsed.quantity <= 1) else None},
             )
         except ServiceError as exc:
+            is_budget = exc.code.value == "BUDGET_EXCEEDED"
+            hv_note = (
+                " Note: the estimated total also exceeds ₹2,000 and would require high-value acknowledgement."
+                if requires_hv
+                else ""
+            )
             return {
                 "tool_calls": calls,
-                "status": "error",
+                "status": "refused" if is_budget else "error",
+                "refused": is_budget,
+                "requires_high_value_ack": requires_hv,
                 "error": exc.to_dict(),
                 "alternatives": alts,
                 "selected_dish": chosen,
                 "needs_confirmation": False,
-                "reply": exc.message,
+                "reply": exc.message + hv_note,
             }
 
         hv_note = (

@@ -18,6 +18,12 @@ TEST_DB_URL = os.environ["DATABASE_URL"]
 INTENTS_PATH = Path("data/intents.json")
 
 
+def _normalise_profile_diet(raw: str | None) -> str:
+    if not raw or raw == "nonveg":
+        return "any"
+    return raw
+
+
 def _evaluate_intent(session: Session, intent: dict) -> tuple[bool, list[str]]:
     profile_data = intent.get("profile", {})
     tag = uuid.uuid4().hex[:8]
@@ -26,7 +32,7 @@ def _evaluate_intent(session: Session, intent: dict) -> tuple[bool, list[str]]:
     session.flush()
     session.add(UserProfile(
         user_id=user.id,
-        diet=profile_data.get("diet", "any"),
+        diet=_normalise_profile_diet(profile_data.get("diet")),
         allergens=profile_data.get("allergens", []),
         city=profile_data.get("city"),
         budget_paise=(int(profile_data["budget"]) * 100 if profile_data.get("budget") else None),

@@ -71,7 +71,7 @@ def _load_cart_snapshot(
     ensure_restaurant_open(restaurant, now=now, enforce_hours=enforce_hours)
 
     profile = session.get(UserProfile, user_id)
-    diet = profile.diet if profile else "any"
+    diet = profile.diet if profile else "nonveg"
     forbidden = list(profile.allergens) if profile and profile.allergens else []
     effective_budget = budget_paise if budget_paise is not None else (profile.budget_paise if profile else None)
 

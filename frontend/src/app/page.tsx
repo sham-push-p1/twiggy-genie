@@ -46,7 +46,7 @@ export default function HomePage() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
   const [dishes, setDishes] = useState<Dish[]>([]);
-  const [dietFilter, setDietFilter] = useState("any");
+  const [dietFilter, setDietFilter] = useState("nonveg");
   const [spiceFilter, setSpiceFilter] = useState("");
   const [allergenFilters, setAllergenFilters] = useState<string[]>([]);
   const [dishSearch, setDishSearch] = useState("");
@@ -453,10 +453,10 @@ export default function HomePage() {
                       onChange={(e) => setRegDiet(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-sm"
                     >
-                      <option value="any">Any</option>
+                      <option value="nonveg">Non-veg</option>
                       <option value="veg">Veg</option>
                       <option value="jain">Jain</option>
-                      <option value="egg">Egg</option>
+                      <option value="eggetarian">Eggetarian</option>
                     </select>
                   </div>
                   <div>
@@ -622,10 +622,10 @@ export default function HomePage() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
                 <select value={dietFilter} onChange={(e) => setDietFilter(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1">
-                  <option value="any">Diet: Any</option>
+                  <option value="nonveg">Diet: Non-veg (All)</option>
                   <option value="veg">Veg</option>
                   <option value="jain">Jain</option>
-                  <option value="egg">Egg</option>
+                  <option value="eggetarian">Eggetarian</option>
                 </select>
                 <div className="flex items-center gap-2 rounded-md border border-slate-300 px-2.5 py-1">
                   <span className="text-slate-600">
@@ -811,7 +811,7 @@ export default function HomePage() {
                     onClick={() =>
                       setPlannerPeople((prev) => [
                         ...prev,
-                        { name: `Person ${prev.length + 1}`, diet: "any", allergens: [] },
+                        { name: `Person ${prev.length + 1}`, diet: "nonveg", allergens: [] },
                       ])
                     }
                     className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-50"
@@ -842,10 +842,10 @@ export default function HomePage() {
                         }}
                         className="rounded border border-slate-300 px-2 py-1 text-xs"
                       >
-                        <option value="any">Any</option>
+                        <option value="nonveg">Non-veg</option>
                         <option value="veg">Veg</option>
                         <option value="jain">Jain</option>
-                        <option value="egg">Egg</option>
+                        <option value="eggetarian">Eggetarian</option>
                       </select>
                       {plannerPeople.length > 1 && (
                         <button
@@ -1166,7 +1166,7 @@ export default function HomePage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-slate-700">Active Safety Card:</span>
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
-                  Diet: {profile?.diet || "any"}
+                  Diet: {profile?.diet || "nonveg"}
                 </span>
                 {profile?.allergens && profile.allergens.length > 0 ? (
                   profile.allergens.map((a) => (

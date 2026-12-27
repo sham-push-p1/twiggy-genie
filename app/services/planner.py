@@ -36,7 +36,7 @@ def _parse_people(people_raw: list[dict[str, Any]]) -> list[PersonConstraint]:
     parsed: list[PersonConstraint] = []
     for idx, p in enumerate(people_raw, start=1):
         name = str(p.get("name") or f"Person {idx}").strip()
-        diet = validate_diet(str(p.get("diet") or "any"))
+        diet = validate_diet(str(p.get("diet") or "nonveg"))
         allergens = validate_allergens(p.get("allergens") or [])
         parsed.append(PersonConstraint(name=name, diet=diet, allergens=allergens))
     return parsed

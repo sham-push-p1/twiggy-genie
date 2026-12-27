@@ -112,18 +112,12 @@ def create_contract_eval_token(body: ContractEvalTokenRequest, db: Session = Dep
     if not enable_eval_tokens():
         raise ServiceError(ErrorCode.FORBIDDEN, "Eval token issuance is disabled")
 
-    diet_map = {
-        "veg": "veg",
-        "jain": "jain",
-        "egg": "egg",
-        "eggetarian": "egg",
-        "nonveg": "any",
-        "any": "any",
-    }
-    raw_diet = body.diet.strip().lower()
-    if raw_diet not in diet_map:
-        raise ServiceError(ErrorCode.UNSUPPORTED_CONSTRAINT, f"Unsupported diet: {body.diet!r}")
-    norm_diet = diet_map[raw_diet]
+    norm_diet = body.diet.strip().lower()
+    if norm_diet not in ("veg", "nonveg", "jain", "eggetarian"):
+        raise ServiceError(
+            ErrorCode.UNSUPPORTED_CONSTRAINT,
+            f"Unsupported diet: {body.diet!r}. Must be one of: veg, nonveg, jain, eggetarian",
+        )
     norm_allergens = sorted(validate_allergens(body.allergens))
 
     fresh_email = f"eval-{uuid.uuid4().hex[:12]}@twiggygenie.local"
@@ -199,7 +193,7 @@ def list_restaurants(
 def list_dishes(
     restaurant_id: Optional[str] = Query(default=None),
     city: Optional[str] = Query(default=None),
-    diet: str = Query(default="any"),
+    diet: str = Query(default="nonveg"),
     allergens: Optional[list[str]] = Query(default=None),
     spice: Optional[str] = Query(default=None),
     max_price_paise: Optional[int] = Query(default=None, gt=0),

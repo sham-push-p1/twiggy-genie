@@ -179,7 +179,7 @@ def parse_intent(
     elif re.search(r"\b(?:vegetarian|veg)\b", low):
         diet = "veg"
     elif re.search(r"\beggetarian\b", low):
-        diet = "egg"
+        diet = "eggetarian"
 
     extra_allergens, unsupported = _extract_allergens(text)
 

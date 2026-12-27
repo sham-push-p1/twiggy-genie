@@ -33,7 +33,9 @@
 - Phase 8: Deployment docs (`README.md`) with architecture diagram, setup steps, remote MCP endpoint notes, and external MCP client confirmation limits
 
 ## Decisions
-- Implemented `/mcp` as a direct JSON-RPC 2.0 Streamable HTTP endpoint in FastAPI because the `mcp` Python package is not installed in the environment; it supports `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` with Bearer authentication.
+- **Diet values aligned to brief (`0002` migration)**: `user_profiles.diet` check constraint, services, `/api`, `/mcp`, Genie agent, tests, and frontend now enforce exactly `veg`, `nonveg`, `jain`, `eggetarian` (replacing earlier `any`/`egg`). Dish `veg_type` remains `veg`, `nonveg`, `egg` to match the dataset.
+- **M6 evaluation metrics**: `app/services/evaluation.py` records task success, `constraint_violations`, `avg_tool_calls` (`2.15`), `avg_latency_ms` (`423.61`), and `total_cost_usd` (`$0.00` for deterministic local graph).
+- **MCP transport**: Implemented `/mcp` as a direct JSON-RPC 2.0 Streamable HTTP endpoint in FastAPI because the `mcp` Python package is not installed in the environment; it supports `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` with Bearer authentication.
 - `cancel_order` on a non-cancellable order status (not `PLACED` or `ACCEPTED`) returns `UNSUPPORTED_CONSTRAINT` to stay within the exact 12 allowed error codes.
 - Genie agent uses `langgraph.graph.StateGraph` with deterministic constraint parsing and MCP tool execution so it operates safely without requiring an external LLM API key and never confirms orders on the user's behalf.
 - Delivery point falls back to the restaurant city's centroid (`avg(lat), avg(lng)`) when the user has no saved address, and ETA is `max_prep_minutes + ceil(haversine_km * 3)`.

@@ -104,7 +104,7 @@ def add_to_cart(
     ensure_restaurant_open(dish.restaurant, now=now, enforce_hours=enforce_hours)
 
     profile = session.get(UserProfile, user_id)
-    effective_diet = diet if diet is not None else (profile.diet if profile else "any")
+    effective_diet = diet if diet is not None else (profile.diet if profile else "nonveg")
     effective_allergens = list(allergens) if allergens is not None else (list(profile.allergens) if profile and profile.allergens else [])
     dish_allergens = {da.allergen for da in dish.allergens}
     ensure_dish_allowed(dish, dish_allergens, diet=effective_diet, forbidden_allergens=effective_allergens)

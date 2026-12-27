@@ -13,7 +13,7 @@ from app.importer.normalise import UnknownAllergen, normalise_allergen
 from app.services.errors import ErrorCode, ServiceError
 from app.services.hours import enforce_hours_enabled, is_within_open_hours
 
-VALID_DIETS = {"any", "veg", "jain", "egg"}
+VALID_DIETS = {"veg", "nonveg", "jain", "eggetarian"}
 
 
 def validate_diet(diet: str) -> str:
@@ -22,7 +22,7 @@ def validate_diet(diet: str) -> str:
         raise ServiceError(
             ErrorCode.UNSUPPORTED_CONSTRAINT,
             f"Unsupported diet constraint: {diet!r}",
-            details={"diet": diet},
+            details={"diet": diet, "allowed": sorted(VALID_DIETS)},
         )
     return key
 
@@ -45,13 +45,13 @@ def validate_allergens(allergens: Optional[Iterable[str]]) -> set[str]:
 
 
 def dish_matches_diet(dish: Dish, diet: str) -> bool:
-    if diet == "any":
+    if diet == "nonveg":
         return True
     if diet == "veg":
         return dish.veg_type == "veg"
     if diet == "jain":
         return dish.jain_friendly and dish.veg_type == "veg"
-    if diet == "egg":
+    if diet == "eggetarian":
         return dish.veg_type in ("veg", "egg")
     return False
 
@@ -59,7 +59,7 @@ def dish_matches_diet(dish: Dish, diet: str) -> bool:
 def ensure_dish_allowed(
     dish: Dish,
     dish_allergens: set[str],
-    diet: str = "any",
+    diet: str = "nonveg",
     forbidden_allergens: Optional[Iterable[str]] = None,
 ) -> None:
     """Raise DIET_CONFLICT, ALLERGEN_CONFLICT, or UNSUPPORTED_CONSTRAINT if dish violates rules."""
@@ -133,7 +133,7 @@ def filter_dishes(
     *,
     restaurant_id: Optional[str] = None,
     city: Optional[str] = None,
-    diet: str = "any",
+    diet: str = "nonveg",
     allergens: Optional[Iterable[str]] = None,
     spice: Optional[str] = None,
     max_price_paise: Optional[int] = None,

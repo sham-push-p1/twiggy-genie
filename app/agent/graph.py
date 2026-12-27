@@ -60,10 +60,10 @@ class GenieState(TypedDict, total=False):
 
 
 def _effective_diet(parsed: ParsedIntent, profile_diet: str) -> str:
-    # Stricter diet wins: jain > veg > egg > any
-    rank = {"any": 0, "egg": 1, "veg": 2, "jain": 3}
-    p = profile_diet or "any"
-    r = parsed.diet or "any"
+    # Stricter diet wins: jain > veg > eggetarian > nonveg
+    rank = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
+    p = profile_diet or "nonveg"
+    r = parsed.diet or "nonveg"
     return r if rank.get(r, 0) >= rank.get(p, 0) else p
 
 
@@ -248,7 +248,7 @@ def _build_graph(tool_runner: ToolRunner):
     def node_search(state: GenieState) -> GenieState:
         parsed = state["parsed"]
         calls = list(state.get("tool_calls", []))
-        diet = _effective_diet(parsed, state.get("profile_diet", "any"))
+        diet = _effective_diet(parsed, state.get("profile_diet", "nonveg"))
         allergens = _effective_allergens(parsed, state.get("profile_allergens", []))
         city = state.get("profile_city")
 
@@ -621,7 +621,7 @@ def run_genie(
     result = compiled.invoke(
         {
             "message": message,
-            "profile_diet": profile.diet if profile else "any",
+            "profile_diet": profile.diet if profile else "nonveg",
             "profile_allergens": list(profile.allergens) if profile and profile.allergens else [],
             "profile_city": profile.city if profile else None,
             "profile_budget_paise": profile.budget_paise if profile else None,

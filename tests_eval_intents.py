@@ -32,7 +32,7 @@ def _evaluate_intent(session: Session, intent: dict) -> tuple[bool, list[str]]:
     session.flush()
     session.add(UserProfile(
         user_id=user.id,
-        diet=_normalise_profile_diet(profile_data.get("diet")),
+        diet=profile_data.get("diet", "nonveg"),
         allergens=profile_data.get("allergens", []),
         city=profile_data.get("city"),
         budget_paise=(int(profile_data["budget"]) * 100 if profile_data.get("budget") else None),

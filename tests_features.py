@@ -90,7 +90,7 @@ def test_budget_aware_meal_planner_success_and_limits():
     fish = client.post("/api/planner", json={
         "total_budget_paise": 100000,
         "city": "Bengaluru",
-        "people": [{"name": "Sam", "diet": "any", "allergens": ["fish"]}],
+        "people": [{"name": "Sam", "diet": "nonveg", "allergens": ["fish"]}],
     })
     assert fish.status_code == 400
     assert fish.json()["error"]["code"] == "UNSUPPORTED_CONSTRAINT"

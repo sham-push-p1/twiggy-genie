@@ -49,13 +49,13 @@ class AccessToken(Base):
 class UserProfile(Base):
     __tablename__ = "user_profiles"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    diet: Mapped[str] = mapped_column(String(16), default="any")
+    diet: Mapped[str] = mapped_column(String(16), default="nonveg")
     allergens: Mapped[list] = mapped_column(JsonType, default=list)
     city: Mapped[Optional[str]] = mapped_column(String(64))
     budget_paise: Mapped[Optional[int]] = mapped_column(BigInteger)
 
     __table_args__ = (
-        CheckConstraint("diet IN ('any','veg','jain','egg')", name="ck_profile_diet"),
+        CheckConstraint("diet IN ('veg','nonveg','jain','eggetarian')", name="ck_profile_diet"),
         CheckConstraint("budget_paise IS NULL OR budget_paise > 0", name="ck_profile_budget"),
     )
     user: Mapped["User"] = relationship(back_populates="profile")

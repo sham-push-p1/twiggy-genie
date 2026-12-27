@@ -29,7 +29,7 @@ def _serialize_profile(user: User, profile: Optional[UserProfile]) -> dict:
     return {
         "user_id": str(user.id),
         "email": user.email,
-        "diet": profile.diet if profile else "any",
+        "diet": profile.diet if profile else "nonveg",
         "allergens": list(profile.allergens) if profile and profile.allergens else [],
         "city": profile.city if profile else None,
         "budget_paise": profile.budget_paise if profile else None,
@@ -41,7 +41,7 @@ def register_user(
     email: str,
     password: str,
     *,
-    diet: str = "any",
+    diet: str = "nonveg",
     allergens: Optional[Iterable[str]] = None,
     city: Optional[str] = None,
     budget_paise: Optional[int] = None,
@@ -105,7 +105,7 @@ def update_profile(
         raise ServiceError(ErrorCode.NOT_FOUND, "User not found")
     profile = session.get(UserProfile, user_id)
     if profile is None:
-        profile = UserProfile(user_id=user_id, diet="any", allergens=[])
+        profile = UserProfile(user_id=user_id, diet="nonveg", allergens=[])
         session.add(profile)
 
     if diet is not None:

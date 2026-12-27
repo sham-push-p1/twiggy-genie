@@ -18,7 +18,7 @@ class ContractEvalTokenRequest(BaseModel):
 class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=320)
     password: str = Field(..., min_length=6, max_length=128)
-    diet: str = Field(default="any")
+    diet: str = Field(default="nonveg")
     allergens: list[str] = Field(default_factory=list)
     city: Optional[str] = Field(default=None, max_length=64)
     budget_paise: Optional[int] = Field(default=None, gt=0)
@@ -68,7 +68,7 @@ class ChatRequest(BaseModel):
 
 class PlannerPersonSchema(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
-    diet: str = Field(default="any")
+    diet: str = Field(default="nonveg")
     allergens: list[str] = Field(default_factory=list)
 
 

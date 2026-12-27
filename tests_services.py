@@ -348,7 +348,7 @@ def test_filters_diet_allergens_unknown_and_fish(db_session: Session, fixtures):
     assert fixtures["d_veg_peanut"].id in veg_ids
     assert fixtures["d_egg"].id not in veg_ids
 
-    egg = filter_dishes(db_session, restaurant_id=rid, diet="egg", enforce_hours=False)
+    egg = filter_dishes(db_session, restaurant_id=rid, diet="eggetarian", enforce_hours=False)
     egg_ids = {d["id"] for d in egg}
     assert fixtures["d_egg"].id in egg_ids
     assert fixtures["d_veg_jain"].id in egg_ids

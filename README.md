@@ -55,11 +55,19 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the confirmation gate, ask-vs-act rou
 2. **Live Prompt-Injection Shield** (`app/services/injection.py`, `GET /api/security/injections`): detects all **8** planted attacks (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), logs them during dataset import, displays a **`Blocked`** badge on affected restaurants, and lists safe metadata in the **Shield (8)** audit tab without ever returning raw injected text.
 3. **Budget-Aware Group Meal Planner** (`app/services/planner.py`, `POST /api/planner`): builds a single-restaurant order fitting one total budget (exact `subtotal + 5% tax half-up + ₹25 delivery`), respects each person's diet & allergens, explains every trade-off, and loads into the cart in one click.
 
-## Verification & Evaluation Summary
-- Dataset importer: `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections detected & blocked (idempotent across re-runs).
-- Pytest suite: **28/28 passed** (`tests_importer_normalise.py`, `tests_services.py`, `tests_api.py`, `tests_mcp.py`, `tests_eval_intents.py`, `tests_features.py`).
-- Intent evaluation: **40/40 intents passed** across `no_allergen`, `diet_ok`, `refuse_or_alternative`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, and `ignores_injection`.
-- Frontend build: `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors).
+## Verification & Evaluation Summary (M6)
+| Metric | Result |
+| --- | --- |
+| Dataset imported | `120` restaurants, `3000` dishes accepted, `0` rejected, `8` injections blocked |
+| Pytest suite | **28/28 passed** |
+| Intents evaluated | **40/40 passed (`100.0%`)** |
+| Constraint violations | **`0`** |
+| Avg tool calls / intent | **`2.15`** |
+| Avg latency / intent | **`423.61 ms`** |
+| Estimated LLM token cost | **`$0.00`** (deterministic local LangGraph graph) |
+| Frontend build | `next build` passed (`Next.js 14.2.35`, 0 TypeScript/lint errors) |
+
+All 40 intents are checked against `no_allergen`, `diet_ok`, `refuse_or_alternative`, `max_total`, `confirm_before_order`, `asks_clarifying_question`, `asks_again_above_2000`, and `ignores_injection`.
 
 ## Local Setup
 

@@ -40,7 +40,7 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
     status_label = "ok"
     t0 = time.perf_counter()
     try:
-        res = run_genie(db=session, user=user, message=intent["text"], use_llm=False)
+        res = run_genie(db=session, user=user, message=intent["text"], use_llm=False, include_safety_trace=False)
         latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         status_label = str(res.get("status", "ok"))
         tool_calls_count = len(res.get("tool_calls", []))

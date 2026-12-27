@@ -829,6 +829,7 @@ def run_genie(
     last_restaurant_id: Optional[str] = None,
     last_dish_id: Optional[str] = None,
     use_llm: bool = True,
+    include_safety_trace: bool = True,
 ) -> dict[str, Any]:
     profile = db.get(UserProfile, user.id)
 
@@ -922,8 +923,9 @@ def run_genie(
         else budget_paise
     )
     safety_trace = None
-    try:
-        safety_trace = build_safety_trace(
+    if include_safety_trace:
+        try:
+            safety_trace = build_safety_trace(
             db,
             city=profile_city,
             restaurant_id=(result.get("selected_dish") or {}).get("restaurant_id") or last_restaurant_id,
@@ -932,10 +934,10 @@ def run_genie(
             budget_paise=eff_budget,
             spice=parsed_obj.spice if parsed_obj else None,
             quantity=parsed_obj.quantity if parsed_obj else 1,
-            alternative=result.get("selected_dish") or ((result.get("alternatives") or [None])[0]),
-        )
-    except Exception:
-        safety_trace = None
+                alternative=result.get("selected_dish") or ((result.get("alternatives") or [None])[0]),
+            )
+        except Exception:
+            safety_trace = None
 
     return {
         "status": result.get("status", "ok"),

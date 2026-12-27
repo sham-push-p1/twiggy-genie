@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { Discovery, useDiscovery, Celebration, Favourites, MenuPicks, SaveHeart } from "@/components/Discovery";
 import Image from "next/image";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import {
@@ -87,11 +88,26 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
+// Private browsing and storage quotas must not prevent in-memory use.
+const browserStorage = {
+  getItem(key: string) {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+  },
+  setItem(key: string, value: string) {
+    try { window.localStorage.setItem(key, value); } catch { /* session only */ }
+  },
+  removeItem(key: string) {
+    try { window.localStorage.removeItem(key); } catch { /* unavailable */ }
+  },
+};
+
 export default function HomePage() {
   const reduced = useReducedMotion();
   const [darkMode, setDarkMode] = useState(true);
   const [token, setToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const discovery = useDiscovery(token ? profile?.user_id : undefined);
+  const [celebration, setCelebration] = useState(0);
   const [publicView, setPublicView] = useState<"landing" | "login" | "signup">("landing");
   const [tab, setTab] = useState<AppTab>("discover");
   const [detailRestaurant, setDetailRestaurant] = useState<Restaurant | null>(null);
@@ -128,6 +144,7 @@ export default function HomePage() {
   const [spiceLevel, setSpiceLevel] = useState(0);
   const [spiceFilter, setSpiceFilter] = useState("");
   const [allergenFilters, setAllergenFilters] = useState<string[]>([]);
+  const [menuLoading, setMenuLoading] = useState(false);
   const [dishSearch, setDishSearch] = useState("");
   const [addedDishId, setAddedDishId] = useState<string | null>(null);
   const [conflictDishId, setConflictDishId] = useState<string | null>(null);
@@ -181,20 +198,20 @@ export default function HomePage() {
 
   // Saved theme & token
   useEffect(() => {
-    const savedTheme = window.localStorage.getItem("tg_theme");
+    const savedTheme = browserStorage.getItem("tg_theme");
     const isDark = savedTheme !== "light";
     setDarkMode(isDark);
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
-    const savedTok = window.localStorage.getItem("tg_token");
+    const savedTok = browserStorage.getItem("tg_token");
     if (savedTok) setToken(savedTok);
-    const savedAddr = window.localStorage.getItem("tg_address");
+    const savedAddr = browserStorage.getItem("tg_address");
     if (savedAddr) setProfAddress(savedAddr);
   }, []);
 
   const toggleTheme = () => {
     setDarkMode((prev) => {
       const next = !prev;
-      window.localStorage.setItem("tg_theme", next ? "dark" : "light");
+      browserStorage.setItem("tg_theme", next ? "dark" : "light");
       document.documentElement.setAttribute("data-theme", next ? "dark" : "light");
       return next;
     });
@@ -233,7 +250,7 @@ export default function HomePage() {
         if (p.city) setCityFilter(p.city);
       })
       .catch(() => {
-        window.localStorage.removeItem("tg_token");
+        browserStorage.removeItem("tg_token");
         setToken(null);
       });
     api.getCart(token).then(setCart).catch(() => {});
@@ -290,9 +307,13 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!activeRestForMenu || (token && !profile)) {
+      setMenuLoading(false);
       setDishes([]);
       return;
     }
+    let current = true;
+    setMenuLoading(true);
+    setDishes([]);
     api
       .listDishes({
         restaurant_id: activeRestForMenu.id,
@@ -301,8 +322,10 @@ export default function HomePage() {
         spice: spiceFilter || undefined,
         search: dishSearch || undefined,
       })
-      .then(setDishes)
-      .catch((e) => setError(e.message));
+      .then(list => { if (current) setDishes(list); })
+      .catch((e) => { if (current) setError(e.message); })
+      .finally(() => { if (current) setMenuLoading(false); });
+    return () => { current = false; };
   }, [activeRestForMenu, token, profile, effectiveDietFilter, effectiveAllergenFilters, spiceFilter, dishSearch]);
 
   // Contextual weather & time-of-day safe picks
@@ -358,7 +381,7 @@ export default function HomePage() {
     setLoading(true);
     try {
       const res = await api.evalToken("demo@twiggygenie.app");
-      window.localStorage.setItem("tg_token", res.access_token);
+      browserStorage.setItem("tg_token", res.access_token);
       setToken(res.access_token);
       setTab("discover");
     } catch (err) {
@@ -375,7 +398,7 @@ export default function HomePage() {
     try {
       const res = await api.login({ email, password });
       if (rememberMe) {
-        window.localStorage.setItem("tg_token", res.access_token);
+        browserStorage.setItem("tg_token", res.access_token);
       }
       setToken(res.access_token);
       setTab("discover");
@@ -401,10 +424,10 @@ export default function HomePage() {
         budget_paise: data.budgetRupees * 100,
       });
       if (data.address) {
-        window.localStorage.setItem("tg_address", data.address);
+        browserStorage.setItem("tg_address", data.address);
         setProfAddress(data.address);
       }
-      window.localStorage.setItem("tg_token", res.access_token);
+      browserStorage.setItem("tg_token", res.access_token);
       setToken(res.access_token);
       setTab("discover");
       showNotice(`Welcome, ${data.name}! Your dietary guardrails are active.`);
@@ -427,7 +450,7 @@ export default function HomePage() {
         allergens: profAllergens,
         budget_paise: Math.max(100, profBudget) * 100,
       });
-      window.localStorage.setItem("tg_address", profAddress);
+      browserStorage.setItem("tg_address", profAddress);
       setProfile(updated);
       setCityFilter(profCity);
       setDietFilter(updated.diet || "nonveg");
@@ -441,12 +464,14 @@ export default function HomePage() {
   };
 
   const handleLogout = () => {
-    window.localStorage.removeItem("tg_token");
+    browserStorage.removeItem("tg_token");
     setToken(null);
     setProfile(null);
     setCart(null);
     setPreview(null);
     setOrders([]);
+    setCelebration(0);
+    setDishSearch("");
     setDetailRestaurant(null);
     setPublicView("landing");
   };
@@ -523,6 +548,7 @@ export default function HomePage() {
     setLoading(true);
     try {
       const order = await api.placeOrder(token, preview.confirmation_token, highValueAck);
+      setCelebration(n => n + 1);
       setPreview(null);
       setHighValueAck(false);
       setCart(await api.getCart(token));
@@ -618,6 +644,7 @@ export default function HomePage() {
         setLastDishId(null);
         setLastRestaurantId(null);
       } else if (res.order || res.status === "order_placed") {
+        if (res.status === "order_placed") setCelebration(n => n + 1);
         setPendingToken(null);
         setChatHvAck(false);
         setLastDishId(null);
@@ -1056,6 +1083,8 @@ export default function HomePage() {
   // ===================== AUTHENTICATED APP =====================
   return (
     <MotionConfig reducedMotion="user">
+      <Discovery.Provider value={discovery}>
+      {celebration > 0 && !reduced && <Celebration key={celebration} />}
       <div className={`min-h-screen pb-20 md:pb-8 ${shell} transition-colors`}>
         {/* Sticky Neutral Navbar (--bg-raised, 1px bottom border, underline active link) */}
         <header className="sticky top-0 z-30 border-b border-border-subtle bg-raised">
@@ -1169,6 +1198,8 @@ export default function HomePage() {
                   </div>
                 </section>
 
+                <Favourites restaurants={restaurants} open={r => { setDishSearch(""); setDetailRestaurant(r); }} />
+
                 {/* Weather & Time-of-Day Safe Picks */}
                 {smartPicks && smartPicks.dishes.length > 0 && (
                   <section className="space-y-3">
@@ -1204,6 +1235,7 @@ export default function HomePage() {
                                 <div className="truncate text-xs text-text-secondary">{d.restaurant?.name || d.restaurant_id}</div>
                               </div>
                               <span className="shrink-0 text-sm font-bold text-text-primary">{formatRupees(d.price_paise)}</span>
+                              <SaveHeart item={d} />
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-secondary">
                               <DietSymbol vegType={d.veg_type} size={12} />
@@ -1280,6 +1312,7 @@ export default function HomePage() {
                               <span style={{ color: "var(--status-ok)" }}>★</span>
                               {r.rating}
                             </span>
+                            <div className="absolute bottom-2 right-2"><SaveHeart item={r} /></div>
                             {r.injection_blocked && (
                               <span
                                 className="absolute left-2.5 top-2.5 rounded px-2 py-0.5 text-[10px] font-semibold"
@@ -1319,11 +1352,25 @@ export default function HomePage() {
                     <input
                       type="text"
                       placeholder="Search dishes..."
+                      aria-label="Search dishes"
+                      onBlur={() => discovery.remember(dishSearch)}
+                      onKeyDown={e => { if (e.key === "Enter") discovery.remember(dishSearch); }}
                       value={dishSearch}
                       onChange={(e) => setDishSearch(e.target.value)}
                       className={`rounded-xl border px-3 py-1.5 text-xs outline-none focus:border-crimson-500 ${inputCls}`}
                     />
                   </div>
+
+                  {discovery.recent.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className={muted}>Recent searches</span>
+                      {discovery.recent.map(query => (
+                        <button key={query} className="tg-chip-inactive max-w-full truncate rounded-full px-3 py-1.5"
+                          onClick={() => { setDishSearch(query); discovery.remember(query); }}>{query}</button>
+                      ))}
+                      <button className="underline" onClick={() => discovery.update({ recent: [] })}>Clear history</button>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <select
@@ -1367,7 +1414,11 @@ export default function HomePage() {
                     ))}
                   </div>
 
-                  {visibleDishes.length === 0 ? (
+                  {visibleDishes.length > 0 && <MenuPicks dishes={visibleDishes} budget={profile?.budget_paise} />}
+
+                  {menuLoading ? (
+                    <p role="status" className={muted}>Loading dishes...</p>
+                  ) : visibleDishes.length === 0 ? (
                     <div className={`rounded-2xl border p-6 text-center text-sm ${card} ${muted}`}>
                       No dishes at this restaurant match your{" "}
                       <span className="font-semibold text-text-primary">{effectiveDietFilter.toUpperCase()}</span>{" "}
@@ -1380,6 +1431,8 @@ export default function HomePage() {
                       const pulsed = addedDishId === d.id;
                       return (
                         <motion.div
+                          id={"dish-" + d.id}
+                          style={{ scrollMarginTop: 100 }}
                           key={d.id}
                           whileHover={reduced ? undefined : { y: -3 }}
                           className={`overflow-hidden rounded-2xl border transition hover:border-crimson-500/60 ${darkMode ? "border-obsidian-700 bg-obsidian-900" : "border-slate-200 bg-slate-50"}`}
@@ -1392,6 +1445,7 @@ export default function HomePage() {
                               sizes="(max-width: 768px) 100vw, 33vw"
                               className="object-cover"
                             />
+                            <div className="absolute right-2 top-2"><SaveHeart item={d} /></div>
                             <div className="absolute left-2 top-2 flex items-center gap-1 rounded-lg bg-obsidian-950/75 px-2 py-1 backdrop-blur">
                               <DietSymbol vegType={d.veg_type} size={13} />
                               {d.jain_friendly && <JainMark size={12} />}
@@ -2107,6 +2161,7 @@ export default function HomePage() {
           )}
         </AnimatePresence>
       </div>
+      </Discovery.Provider>
     </MotionConfig>
   );
 }

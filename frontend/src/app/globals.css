@@ -269,3 +269,10 @@
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tg-confetti { animation: tg-fall 1.6s ease-in forwards; }
+  @keyframes tg-fall {
+    to { transform: translate(5vw, 105vh) rotate(540deg); }
+  }
+}

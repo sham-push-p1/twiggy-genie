@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { SaveHeart } from "./Discovery";
 import Image from "next/image";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, MapPin, ShieldAlert, Star } from "lucide-react";
@@ -60,6 +61,7 @@ export function RestaurantDetail({
           priority
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#0F0F10]/90 via-[#0F0F10]/45 to-transparent" />
+        <div className="absolute right-3 top-3 z-10"><SaveHeart item={restaurant} /></div>
         <div className="absolute bottom-0 left-0 right-0 flex flex-wrap items-end justify-between gap-4 p-6" style={{ color: "#F4F4F5" }}>
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
@@ -118,6 +120,7 @@ export function RestaurantDetail({
                         sizes="(max-width: 768px) 100vw, 400px"
                         className="object-cover"
                       />
+                      <div className="absolute right-2 top-2"><SaveHeart item={d} /></div>
                       <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded-lg bg-obsidian-950/75 px-2 py-1 backdrop-blur">
                         <DietSymbol vegType={d.veg_type} size={13} />
                         {d.jain_friendly && <JainMark size={12} />}

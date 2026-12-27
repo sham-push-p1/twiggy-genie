@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 from app.agent.graph import run_genie
 from app.db.models import Cart, Order, OrderConfirmation, User, UserProfile
 
+from app.services.eval_intents_fallback import FALLBACK_INTENTS
+
 INTENTS_PATH = Path("data/intents.json")
-FALLBACK_INTENTS_PATH = Path(__file__).resolve().parent / "eval_intents_fallback.json"
 
 _LAST_EVAL_RESULT: dict[str, Any] | None = None
 
@@ -153,8 +154,7 @@ def _evaluate_single_intent(session: Session, intent: dict[str, Any]) -> dict[st
 
 def run_all_intents_eval(session: Session) -> dict[str, Any]:
     global _LAST_EVAL_RESULT
-    path = INTENTS_PATH if INTENTS_PATH.exists() else FALLBACK_INTENTS_PATH
-    intents = json.loads(path.read_text(encoding="utf-8"))
+    intents = json.loads(INTENTS_PATH.read_text(encoding="utf-8")) if INTENTS_PATH.exists() else FALLBACK_INTENTS
     results = [_evaluate_single_intent(session, intent) for intent in intents]
     passed = sum(1 for r in results if r["passed"])
     total_violations = sum(r["constraint_violations"] for r in results)

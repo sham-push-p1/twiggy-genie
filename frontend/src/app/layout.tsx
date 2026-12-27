@@ -4,6 +4,9 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Twiggy Genie — Safe AI Food Ordering",
   description: "AI-powered food ordering across 6 Indian cities with strict allergen, diet, budget, and prompt-injection guardrails.",
+  icons: {
+    icon: "/favicon.svg",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -48,6 +48,7 @@ import { CartDrawer } from "@/components/CartDrawer";
 import { OrderPreviewModal } from "@/components/OrderPreviewModal";
 import { RestaurantDetail } from "@/components/RestaurantDetail";
 import { ToolCallCard } from "@/components/ToolCallCard";
+import { LogoWordmark } from "@/components/Logo";
 
 const CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
 const ALLERGENS = ["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"];
@@ -631,11 +632,8 @@ export default function HomePage() {
       <MotionConfig reducedMotion="user">
         <div className={`min-h-screen ${shell} tg-hero-bg transition-colors`}>
           <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-            <button onClick={() => setPublicView("landing")} className="flex items-center gap-2.5">
-              <span className="tg-btn-primary flex h-9 w-9 items-center justify-center rounded-xl">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <span className="font-serif text-xl font-bold tracking-tight text-text-primary">Twiggy Genie</span>
+            <button onClick={() => setPublicView("landing")} className="flex items-center">
+              <LogoWordmark size={30} />
             </button>
             <div className="flex items-center gap-2.5">
               <button
@@ -915,7 +913,7 @@ export default function HomePage() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full rounded-xl bg-crimson-600 py-2.5 text-sm font-bold text-white transition hover:bg-crimson-500 disabled:opacity-60"
+                    className="w-full rounded-xl bg-crimson-600 py-2.5 text-sm font-bold text-accent-fg transition hover:bg-crimson-500 disabled:opacity-60"
                   >
                     {loading ? "Signing in..." : "Log in"}
                   </button>
@@ -966,11 +964,8 @@ export default function HomePage() {
         <header className="sticky top-0 z-30 border-b border-border-subtle bg-base/90 backdrop-blur-md">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
             <div className="flex items-center gap-3">
-              <button onClick={() => { setDetailRestaurant(null); setTab("discover"); }} className="flex items-center gap-2">
-                <span className="tg-btn-primary flex h-8 w-8 items-center justify-center rounded-xl">
-                  <Sparkles className="h-4 w-4" />
-                </span>
-                <span className="font-serif text-lg font-bold tracking-tight text-text-primary">Twiggy Genie</span>
+              <button onClick={() => { setDetailRestaurant(null); setTab("discover"); }} className="flex items-center">
+                <LogoWordmark size={26} />
               </button>
               <nav className="hidden items-center gap-1 rounded-xl border border-border-subtle bg-raised p-1 text-xs md:flex" aria-label="Main navigation">
                 {navItems.map(({ key, label }) => (
@@ -1028,21 +1023,22 @@ export default function HomePage() {
               />
             ) : (
               <div className="space-y-6">
-                {/* Crimson Hero */}
-                <section className="rounded-3xl bg-crimson-hero p-6 text-white shadow-xl md:p-8">
+                {/* Discover Hero — #1C4A47 top-left to --bg-raised bottom-right */}
+                <section className="tg-discover-hero rounded-3xl p-6 md:p-8">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="space-y-2">
-                      <span className="inline-block rounded-full bg-white/15 px-3 py-0.5 text-[11px] font-semibold backdrop-blur">
+                      <span className="tg-badge-mono inline-flex items-center gap-2 rounded-full px-3 py-1">
+                        <span className="tg-dot" style={{ backgroundColor: "var(--teal)" }} />
                         Guardrails: {(profile?.diet || "nonveg").toUpperCase()}
                         {profile?.allergens?.length ? ` • No ${profile.allergens.join(", ")}` : ""}
                       </span>
-                      <h1 className="font-serif text-3xl font-bold md:text-4xl">
+                      <h1 className="tg-h2 text-text-primary">
                         What are you craving in {cityFilter}?
                       </h1>
                     </div>
                     <button
                       onClick={() => setTab("chat")}
-                      className="rounded-full bg-white px-5 py-2.5 text-sm font-bold text-crimson-700 shadow-lg hover:bg-rose-50"
+                      className="tg-btn-primary rounded-full px-5 py-2.5 text-sm font-semibold"
                     >
                       ✦ Order with Genie AI
                     </button>
@@ -1050,7 +1046,7 @@ export default function HomePage() {
                   <div className="mt-5 flex flex-wrap gap-2">
                     <button
                       onClick={() => setCuisineFilter("")}
-                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${!cuisineFilter ? "bg-white text-crimson-700" : "bg-white/15 text-white hover:bg-white/25"}`}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${!cuisineFilter ? "tg-chip-active" : "tg-chip-inactive"}`}
                     >
                       All Cuisines
                     </button>
@@ -1058,7 +1054,7 @@ export default function HomePage() {
                       <button
                         key={c}
                         onClick={() => setCuisineFilter(c === cuisineFilter ? "" : c)}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition ${cuisineFilter === c ? "bg-white text-crimson-700" : "bg-white/15 text-white hover:bg-white/25"}`}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${cuisineFilter === c ? "tg-chip-active" : "tg-chip-inactive"}`}
                       >
                         {c}
                       </button>
@@ -1069,15 +1065,15 @@ export default function HomePage() {
                 {/* Restaurant Image Grid */}
                 <section className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="font-serif text-2xl font-bold">
+                    <h2 className="tg-h2 text-text-primary">
                       {openOnly ? "Open Restaurants" : "All Restaurants"} ({restaurants.length})
                     </h2>
                     <div className="flex items-center gap-2 text-xs">
                       <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)} className={`rounded-xl border px-2.5 py-1.5 ${inputCls}`}>
                         {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
-                      <label className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${card}`}>
-                        <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} className="accent-crimson-500" />
+                      <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-subtle bg-elevated px-2.5 py-1.5 text-text-primary">
+                        <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} className="accent-[var(--accent)]" />
                         Open only
                       </label>
                     </div>
@@ -1086,21 +1082,20 @@ export default function HomePage() {
                   {loadingRestaurants ? (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       {[1, 2, 3, 4].map((n) => (
-                        <div key={n} className={`h-56 animate-pulse rounded-2xl border ${card}`} />
+                        <div key={n} className="h-56 animate-pulse rounded-2xl border border-border-subtle bg-raised" />
                       ))}
                     </div>
                   ) : restaurants.length === 0 ? (
-                    <div className={`rounded-2xl border p-10 text-center text-sm ${card} ${muted}`}>
+                    <div className="tg-card rounded-2xl p-10 text-center text-sm text-text-secondary">
                       No restaurants match your filter.
                     </div>
                   ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       {restaurants.slice(0, 12).map((r) => (
-                        <motion.article
+                        <article
                           key={r.id}
-                          whileHover={reduced ? undefined : { y: -4 }}
                           onClick={() => setDetailRestaurant(r)}
-                          className={`group cursor-pointer overflow-hidden rounded-2xl border transition hover:border-crimson-500/60 ${card}`}
+                          className="tg-card group cursor-pointer overflow-hidden rounded-2xl"
                         >
                           <div className="relative h-32 w-full overflow-hidden">
                             <Image
@@ -1110,21 +1105,37 @@ export default function HomePage() {
                               sizes="(max-width: 768px) 100vw, 25vw"
                               className="object-cover transition-transform duration-500 group-hover:scale-105"
                             />
-                            <span className="absolute right-2.5 top-2.5 rounded-full bg-obsidian-950/80 px-2 py-0.5 text-[11px] font-bold text-emerald-400 backdrop-blur">
+                            <span
+                              className="tg-rating-badge absolute right-2.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold backdrop-blur"
+                              style={{ backgroundColor: "rgba(10, 20, 20, 0.85)", color: "var(--teal)" }}
+                            >
                               ★ {r.rating}
                             </span>
                             {r.injection_blocked && (
-                              <span className="absolute left-2.5 top-2.5 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              <span
+                                className="absolute left-2.5 top-2.5 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                style={{ backgroundColor: "var(--danger)", color: "var(--text-on-accent)" }}
+                              >
                                 Blocked
                               </span>
                             )}
                           </div>
                           <div className="p-3.5">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-crimson-400">{r.cuisine}</div>
-                            <h3 className="mt-0.5 truncate font-serif text-base font-bold">{r.name}</h3>
-                            <p className={`mt-0.5 text-xs ${muted}`}>{"₹".repeat(r.price_band)} · {r.open_hours}</p>
+                            <div className="tg-eyebrow text-text-secondary">{r.cuisine}</div>
+                            <h3
+                              className="mt-1 truncate font-serif text-base font-semibold"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {r.name}
+                            </h3>
+                            <p
+                              className="mt-0.5 text-xs"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {"₹".repeat(r.price_band)} · {r.open_hours}
+                            </p>
                           </div>
-                        </motion.article>
+                        </article>
                       ))}
                     </div>
                   )}
@@ -1227,8 +1238,8 @@ export default function HomePage() {
                             </div>
                             <button
                               onClick={() => handleAddToCart(d.id)}
-                              className={`w-full rounded-xl py-2 text-xs font-bold text-white transition ${
-                                pulsed ? "bg-emerald-600" : "bg-crimson-600 hover:bg-crimson-500"
+                              className={`w-full rounded-xl py-2 text-xs font-semibold transition ${
+                                pulsed ? "bg-teal text-base" : "tg-btn-primary"
                               }`}
                             >
                               {pulsed ? "✓ Added!" : "+ Add to cart"}
@@ -1435,7 +1446,7 @@ export default function HomePage() {
                     </div>
                   ))}
                 </div>
-                <button type="submit" disabled={loading} className="w-full rounded-xl bg-crimson-600 py-2.5 text-sm font-bold text-white hover:bg-crimson-500">
+                <button type="submit" disabled={loading} className="w-full rounded-xl bg-crimson-600 py-2.5 text-sm font-bold text-accent-fg hover:bg-crimson-500">
                   {loading ? "Planning..." : "Plan Group Meal"}
                 </button>
               </form>
@@ -1654,7 +1665,7 @@ export default function HomePage() {
                   ))}
                 </div>
               </div>
-              <button type="submit" disabled={loading} className="w-full rounded-xl bg-crimson-600 py-3 text-sm font-bold text-white hover:bg-crimson-500">
+              <button type="submit" disabled={loading} className="w-full rounded-xl bg-crimson-600 py-3 text-sm font-bold text-accent-fg hover:bg-crimson-500">
                 {loading ? "Saving..." : "Save Settings"}
               </button>
             </form>

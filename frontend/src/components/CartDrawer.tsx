@@ -159,7 +159,7 @@ export function CartDrawer({
               <div className={`border-t pt-3 ${darkMode ? "border-obsidian-700" : "border-slate-200"}`}>
                 <button
                   onClick={onOpenPreview}
-                  className="w-full rounded-xl bg-crimson-600 py-3 text-sm font-bold text-white shadow-lg shadow-crimson-900/40 transition hover:bg-crimson-500"
+                  className="tg-btn-primary w-full rounded-xl py-3 text-sm font-bold transition"
                 >
                   Review Order Preview →
                 </button>

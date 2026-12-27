@@ -54,7 +54,7 @@ const config: Config = {
         },
       },
       backgroundImage: {
-        "crimson-hero": "linear-gradient(135deg, var(--teal) 0%, #15403e 55%, var(--bg-base) 100%)",
+        "crimson-hero": "linear-gradient(135deg, var(--hero-grad-start) 0%, var(--bg-raised) 100%)",
         "obsidian-glow": "radial-gradient(ellipse 75% 55% at 15% 10%, var(--accent-soft), transparent 70%)",
       },
     },

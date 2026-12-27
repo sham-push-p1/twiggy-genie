@@ -391,7 +391,7 @@ export function OnboardingWizard({
             <button
               type="button"
               onClick={next}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-crimson-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-crimson-500"
+              className="tg-btn-primary inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-bold transition"
             >
               Continue <ArrowRight className="h-4 w-4" />
             </button>
@@ -400,7 +400,7 @@ export function OnboardingWizard({
               type="button"
               disabled={loading}
               onClick={submit}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-crimson-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-crimson-900/40 transition hover:bg-crimson-500 disabled:opacity-60"
+              className="tg-btn-primary inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-bold transition disabled:opacity-60"
             >
               <Sparkles className="h-4 w-4" />
               {loading ? "Creating..." : "Start ordering"}

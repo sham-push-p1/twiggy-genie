@@ -6,9 +6,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Instrument Sans"', "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
-        serif: ['"Fraunces"', "Georgia", "Cambria", "serif"],
-        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
+        sans: ['"Inter"', "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
+        serif: ['"Inter"', "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
+        mono: ['"Inter"', "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
       },
       colors: {
         base: "var(--bg-base)",
@@ -22,16 +22,17 @@ const config: Config = {
         accent: {
           DEFAULT: "var(--accent)",
           hover: "var(--accent-hover)",
-          soft: "var(--accent-soft)",
+          soft: "var(--bg-elevated)",
           glow: "var(--accent-glow)",
           fg: "var(--text-on-accent)",
         },
         teal: {
-          DEFAULT: "var(--teal)",
-          soft: "var(--teal-soft)",
+          DEFAULT: "var(--status-ok)",
+          soft: "var(--bg-elevated)",
         },
+        "status-ok": "var(--status-ok)",
         danger: "var(--danger)",
-        success: "var(--teal)",
+        success: "var(--status-ok)",
         warning: "var(--accent)",
         obsidian: {
           950: "var(--bg-base)",
@@ -41,21 +42,21 @@ const config: Config = {
           700: "var(--border-subtle)",
         },
         crimson: {
-          50: "#fff7e6",
-          100: "#fde9c2",
-          300: "#f8c973",
-          400: "var(--accent-hover)",
+          50: "var(--bg-elevated)",
+          100: "var(--bg-elevated)",
+          300: "var(--text-secondary)",
+          400: "var(--text-secondary)",
           500: "var(--accent)",
           600: "var(--accent)",
           700: "var(--accent-hover)",
           800: "var(--accent-hover)",
-          900: "var(--accent-soft)",
+          900: "var(--bg-elevated)",
           950: "var(--bg-base)",
         },
       },
       backgroundImage: {
-        "crimson-hero": "linear-gradient(135deg, var(--hero-grad-start) 0%, var(--bg-raised) 100%)",
-        "obsidian-glow": "radial-gradient(ellipse 75% 55% at 15% 10%, var(--accent-soft), transparent 70%)",
+        "crimson-hero": "none",
+        "obsidian-glow": "none",
       },
     },
   },

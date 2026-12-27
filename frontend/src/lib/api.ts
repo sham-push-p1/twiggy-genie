@@ -275,7 +275,13 @@ export const api = {
     request<OrderView>(`/orders/${order_id}/advance`, { method: "POST" }, token),
   chat: (
     token: string,
-    body: { message: string; pending_confirmation_token?: string | null; high_value_ack?: boolean }
+    body: {
+      message: string;
+      pending_confirmation_token?: string | null;
+      high_value_ack?: boolean;
+      last_restaurant_id?: string | null;
+      last_dish_id?: string | null;
+    }
   ) => request<ChatResponse>("/chat", { method: "POST", body: JSON.stringify(body) }, token),
   getInjectionAudit: () => request<InjectionAuditResponse>("/security/injections"),
   getLatestEval: () => request<EvalRunResponse>("/eval/latest"),

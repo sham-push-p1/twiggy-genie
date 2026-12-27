@@ -109,6 +109,10 @@ def _build_graph(tool_runner: ToolRunner):
             return "clarify"
         if parsed.kind == "confirm":
             return "confirm"
+        if parsed.kind == "modify_qty":
+            return "modify_qty"
+        if parsed.kind == "swap":
+            return "swap"
         if parsed.kind == "cancel":
             return "cancel"
         if parsed.kind == "status":
@@ -116,6 +120,120 @@ def _build_graph(tool_runner: ToolRunner):
         if parsed.unsupported_allergens:
             return "refuse_unsupported"
         return "search"
+
+    def node_modify_qty(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        calls = list(state.get("tool_calls", []))
+        dish_id = state.get("last_dish_id")
+        if not dish_id:
+            return node_clarify(state)
+        try:
+            calls.append(TOOL_UPDATE_CART)
+            cart_view = tool_runner(
+                TOOL_UPDATE_CART,
+                {"action": "set", "dish_id": dish_id, "quantity": parsed.quantity},
+            )
+            calls.append(TOOL_PREVIEW_ORDER)
+            preview = tool_runner(
+                TOOL_PREVIEW_ORDER,
+                {"budget_paise": state.get("budget_paise")},
+            )
+            item_name = next(
+                (i["name"] for i in cart_view.get("items", []) if i["dish_id"] == dish_id),
+                dish_id,
+            )
+            return {
+                "tool_calls": calls,
+                "status": "high_value_ack_required" if preview["requires_high_value_ack"] else "awaiting_confirmation",
+                "preview": preview,
+                "needs_confirmation": True,
+                "requires_high_value_ack": preview["requires_high_value_ack"],
+                "decision_reasons": [
+                    _reason(
+                        "cart_updated",
+                        f"Updated quantity to {parsed.quantity}",
+                        f"Changed {item_name} to {parsed.quantity} and invalidated any previous preview.",
+                    )
+                ],
+                "reply": (
+                    f"Updated {item_name} to {parsed.quantity}. "
+                    f"New total: {_format_rupees(preview['bill']['total_paise'])}, ETA: {preview['eta_minutes']} min. "
+                    + ("Please acknowledge the high-value total (> ₹2,000) before confirming." if preview["requires_high_value_ack"] else "Please confirm to place this order.")
+                ),
+            }
+        except ServiceError as exc:
+            return {
+                "tool_calls": calls,
+                "status": "refused" if exc.code.value == "BUDGET_EXCEEDED" else "error",
+                "refused": exc.code.value == "BUDGET_EXCEEDED",
+                "error": exc.to_dict(),
+                "decision_reasons": [_reason("service_rule", exc.code.value, exc.message, code=exc.code.value)],
+                "reply": exc.message,
+            }
+
+    def node_swap(state: GenieState) -> GenieState:
+        parsed = state["parsed"]
+        calls = list(state.get("tool_calls", []))
+        diet = _effective_diet(parsed, state.get("profile_diet", "nonveg"))
+        allergens = _effective_allergens(parsed, state.get("profile_allergens", []))
+        rid = state.get("last_restaurant_id")
+        old_dish_id = state.get("last_dish_id")
+        if not rid or not old_dish_id:
+            return {
+                "tool_calls": calls,
+                "status": "clarification_needed",
+                "clarifying_question": True,
+                "reply": "Which item in your cart would you like to swap?",
+            }
+        calls.append(TOOL_GET_MENU)
+        menu = tool_runner(
+            TOOL_GET_MENU,
+            {"restaurant_id": rid, "diet": diet, "allergens": allergens, "spice": parsed.spice},
+        )
+        candidates = [d for d in menu.get("dishes", []) if d["id"] != old_dish_id]
+        if not candidates:
+            return {
+                "tool_calls": calls,
+                "status": "refused",
+                "refused": True,
+                "decision_reasons": [
+                    _reason(
+                        "no_swap_match",
+                        "No matching safe swap",
+                        f"No other {parsed.spice or ''} safe dish found at the same restaurant.",
+                    )
+                ],
+                "reply": f"Sorry, I couldn't find another safe {parsed.spice or ''} dish at that restaurant.",
+            }
+        candidates.sort(key=lambda d: (-d["rating"], d["price_paise"]))
+        chosen = candidates[0]
+        calls.append(TOOL_UPDATE_CART)
+        tool_runner(TOOL_UPDATE_CART, {"action": "remove", "dish_id": old_dish_id})
+        calls.append(TOOL_UPDATE_CART)
+        tool_runner(TOOL_UPDATE_CART, {"action": "add", "dish_id": chosen["id"], "quantity": 1, "diet": diet, "allergens": allergens})
+        calls.append(TOOL_PREVIEW_ORDER)
+        preview = tool_runner(TOOL_PREVIEW_ORDER, {"budget_paise": state.get("budget_paise")})
+        return {
+            "tool_calls": calls,
+            "status": "high_value_ack_required" if preview["requires_high_value_ack"] else "awaiting_confirmation",
+            "selected_dish": chosen,
+            "alternatives": candidates[1:4],
+            "preview": preview,
+            "needs_confirmation": True,
+            "requires_high_value_ack": preview["requires_high_value_ack"],
+            "decision_reasons": [
+                _reason(
+                    "safe_swap",
+                    f"Swapped to {chosen['name']}",
+                    f"Replaced previous item with a safer {parsed.spice or ''} option (spice {chosen['spice_level']}/5) from the same restaurant.",
+                    same_restaurant_alternative=chosen,
+                )
+            ],
+            "reply": (
+                f"Swapped to {chosen['name']} (spice {chosen['spice_level']}/5, {_format_rupees(chosen['price_paise'])}). "
+                f"New total: {_format_rupees(preview['bill']['total_paise'])}. Please confirm to place this order."
+            ),
+        }
 
     def node_clarify(state: GenieState) -> GenieState:
         parsed = state["parsed"]
@@ -577,6 +695,8 @@ def _build_graph(tool_runner: ToolRunner):
     graph.add_node("parse", node_parse)
     graph.add_node("clarify", node_clarify)
     graph.add_node("confirm", node_confirm)
+    graph.add_node("modify_qty", node_modify_qty)
+    graph.add_node("swap", node_swap)
     graph.add_node("cancel", node_cancel)
     graph.add_node("order_status", node_order_status)
     graph.add_node("refuse_unsupported", node_refuse_unsupported)
@@ -589,13 +709,15 @@ def _build_graph(tool_runner: ToolRunner):
         {
             "clarify": "clarify",
             "confirm": "confirm",
+            "modify_qty": "modify_qty",
+            "swap": "swap",
             "cancel": "cancel",
             "order_status": "order_status",
             "refuse_unsupported": "refuse_unsupported",
             "search": "search",
         },
     )
-    for terminal in ("clarify", "confirm", "cancel", "order_status", "refuse_unsupported", "search"):
+    for terminal in ("clarify", "confirm", "modify_qty", "swap", "cancel", "order_status", "refuse_unsupported", "search"):
         graph.add_edge(terminal, END)
 
     return graph.compile()

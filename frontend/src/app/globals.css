@@ -5,52 +5,54 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-base: #0A1414;
-  --bg-raised: #112222;
-  --bg-elevated: #1A3030;
-  --border-subtle: #213B3B;
-  --border-strong: #35585A;
-  --text-primary: #F6F1E7;
-  --text-secondary: #B7CAC6;
-  --text-muted: #7F9A96;
-  --accent: #F5B041;
-  --accent-hover: #FFC466;
-  --accent-soft: rgba(245, 176, 65, 0.14);
-  --accent-glow: rgba(245, 176, 65, 0.35);
-  --teal: #3CCBBE;
-  --teal-soft: rgba(60, 203, 190, 0.14);
-  --danger: #EF7358;
-  --text-on-accent: #1A1005;
-  --hero-grad-start: #1C4A47;
-  /* Legacy aliases */
-  --text-primary-on-accent: #1A1005;
-  --success: #3CCBBE;
-  --warning: #F5B041;
+  --bg-base: #0F0F10;
+  --bg-raised: #18181B;
+  --bg-elevated: #222226;
+  --border-subtle: #2A2A2F;
+  --border-strong: #3A3A41;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --accent: #FC8019;
+  --accent-hover: #FF9A3D;
+  --text-on-accent: #1A0F05;
+  --status-ok: #22C55E;
+  --danger: #F87171;
+  --rating-bg: rgba(15, 15, 16, 0.80);
+  /* Compatibility aliases */
+  --accent-soft: #222226;
+  --accent-glow: rgba(252, 128, 25, 0.25);
+  --teal: #22C55E;
+  --teal-soft: #222226;
+  --success: #22C55E;
+  --warning: #FC8019;
+  --text-primary-on-accent: #1A0F05;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg-base: #FBF7EF;
+  --bg-base: #FAFAF9;
   --bg-raised: #FFFFFF;
-  --bg-elevated: #F2EADB;
-  --border-subtle: #E5DBC6;
-  --border-strong: #CBBD9F;
-  --text-primary: #13201F;
-  --text-secondary: #41524F;
-  --text-muted: #6E7F7C;
-  --accent: #A8640A;
-  --accent-hover: #874E06;
-  --accent-soft: rgba(168, 100, 10, 0.10);
-  --accent-glow: rgba(168, 100, 10, 0.25);
-  --teal: #137A70;
-  --teal-soft: rgba(19, 122, 112, 0.10);
-  --danger: #B3432B;
+  --bg-elevated: #F4F4F5;
+  --border-subtle: #E4E4E7;
+  --border-strong: #D4D4D8;
+  --text-primary: #18181B;
+  --text-secondary: #52525B;
+  --text-muted: #71717A;
+  --accent: #E8700F;
+  --accent-hover: #C85F0A;
   --text-on-accent: #FFFFFF;
-  --hero-grad-start: #E6F0EE;
-  /* Legacy aliases */
+  --status-ok: #16A34A;
+  --danger: #DC2626;
+  --rating-bg: rgba(250, 250, 249, 0.88);
+  /* Compatibility aliases */
+  --accent-soft: #F4F4F5;
+  --accent-glow: rgba(232, 112, 15, 0.2);
+  --teal: #16A34A;
+  --teal-soft: #F4F4F5;
+  --success: #16A34A;
+  --warning: #E8700F;
   --text-primary-on-accent: #FFFFFF;
-  --success: #137A70;
-  --warning: #A8640A;
 }
 
 @layer base {
@@ -61,9 +63,9 @@
   }
 
   body {
-    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-    font-size: 1.0625rem;
-    line-height: 1.65;
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.55;
     background-color: var(--bg-base);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
@@ -72,72 +74,80 @@
   h1,
   h2,
   h3 {
-    font-family: "Fraunces", Georgia, Cambria, serif;
-    font-variation-settings: "opsz" 72;
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-style: normal;
+    font-weight: 600;
     color: var(--text-primary);
+  }
+
+  h1 em,
+  h2 em,
+  h3 em {
+    font-style: normal;
   }
 
   :focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline-offset: 2px;
   }
 }
 
 @layer components {
   .tg-hero-bg {
-    background: radial-gradient(
-      ellipse 70% 60% at 15% 10%,
-      var(--accent-soft),
-      transparent 70%
-    ), var(--bg-base);
+    background: var(--bg-base);
   }
 
   .tg-discover-hero {
-    background: linear-gradient(135deg, var(--hero-grad-start) 0%, var(--bg-raised) 100%);
-    border: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-subtle);
     color: var(--text-primary);
   }
 
   .tg-hero-h1 {
-    font-family: "Fraunces", Georgia, serif;
-    font-size: clamp(2.75rem, 5vw, 4.25rem);
-    line-height: 1.02;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+    font-size: clamp(2rem, 4vw, 2.75rem);
+    line-height: 1.15;
     letter-spacing: -0.02em;
-    font-weight: 700;
-    font-variation-settings: "opsz" 144;
+    font-weight: 600;
+    font-style: normal;
     color: var(--text-primary);
   }
 
   .tg-h2 {
-    font-family: "Fraunces", Georgia, serif;
-    font-size: clamp(2rem, 3.5vw, 2.75rem);
-    line-height: 1.1;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+    font-size: 1.5rem;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
     font-weight: 600;
-    font-variation-settings: "opsz" 72;
+    font-style: normal;
     color: var(--text-primary);
   }
 
   .tg-h3 {
-    font-family: "Fraunces", Georgia, serif;
-    font-size: 1.375rem;
-    line-height: 1.25;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+    font-size: 1.125rem;
+    line-height: 1.35;
     font-weight: 600;
+    font-style: normal;
     color: var(--text-primary);
   }
 
   .tg-eyebrow {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
     font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
+    color: var(--text-secondary);
   }
 
   .tg-card {
     background-color: var(--bg-raised);
     border: 1px solid var(--border-subtle);
+    border-radius: 12px;
     color: var(--text-primary);
-    transition: border-color 180ms ease, transform 180ms ease, background-color 180ms ease;
+    box-shadow: none;
+    transition: border-color 150ms ease, transform 150ms ease;
   }
 
   .tg-card:hover {
@@ -148,7 +158,9 @@
   .tg-btn-primary {
     background-color: var(--accent);
     color: var(--text-on-accent);
-    transition: background-color 160ms ease, transform 160ms ease;
+    border-radius: 8px;
+    font-weight: 500;
+    transition: background-color 150ms ease;
   }
 
   .tg-btn-primary:hover {
@@ -158,24 +170,40 @@
   .tg-btn-secondary {
     background-color: transparent;
     border: 1px solid var(--border-strong);
+    border-radius: 8px;
     color: var(--text-primary);
-    transition: border-color 160ms ease, background-color 160ms ease;
+    font-weight: 500;
+    transition: background-color 150ms ease, border-color 150ms ease;
   }
 
   .tg-btn-secondary:hover {
     background-color: var(--bg-elevated);
   }
 
+  .tg-icon-btn {
+    background-color: transparent;
+    color: var(--text-secondary);
+    border-radius: 8px;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .tg-icon-btn:hover {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
   .tg-chip-active {
     background-color: var(--accent);
     color: var(--text-on-accent);
     border: 1px solid var(--accent);
+    border-radius: 999px;
   }
 
   .tg-chip-inactive {
     background-color: var(--bg-elevated);
     color: var(--text-secondary);
     border: 1px solid var(--border-subtle);
+    border-radius: 999px;
   }
 
   .tg-chip-inactive:hover {
@@ -184,28 +212,45 @@
   }
 
   .tg-badge-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.75rem;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.8125rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     background-color: var(--bg-elevated);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
+    border-radius: 999px;
   }
 
   .tg-rating-badge {
-    background-color: var(--teal-soft);
-    color: var(--teal);
+    background-color: var(--rating-bg);
+    color: var(--text-primary);
     border: 1px solid var(--border-subtle);
+    border-radius: 6px;
   }
 
   .tg-dot {
-    width: 0.45rem;
-    height: 0.45rem;
+    width: 6px;
+    height: 6px;
     border-radius: 9999px;
     display: inline-block;
     flex-shrink: 0;
+  }
+
+  .tg-nav-link {
+    color: var(--text-secondary);
+    font-weight: 500;
+    padding-bottom: 4px;
+    border-bottom: 2px solid transparent;
+    transition: color 150ms ease, border-color 150ms ease;
+  }
+
+  .tg-nav-link:hover {
+    color: var(--text-primary);
+  }
+
+  .tg-nav-link-active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent);
   }
 }
 
@@ -222,5 +267,5 @@
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
+  background: var(--text-muted);
 }

@@ -145,6 +145,8 @@ export default function HomePage() {
   const [chatInput, setChatInput] = useState("");
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [chatHvAck, setChatHvAck] = useState(false);
+  const [lastDishId, setLastDishId] = useState<string | null>(null);
+  const [lastRestaurantId, setLastRestaurantId] = useState<string | null>(null);
   const [selectedReason, setSelectedReason] = useState<DecisionReason | null>(null);
   const [toolTraceCount, setToolTraceCount] = useState(0);
   const [guardrailCount, setGuardrailCount] = useState(0);
@@ -506,8 +508,14 @@ export default function HomePage() {
         message: text,
         pending_confirmation_token: pendingToken,
         high_value_ack: chatHvAck,
+        last_dish_id: lastDishId,
+        last_restaurant_id: lastRestaurantId,
       });
       setMessages((m) => [...m, { role: "genie", text: res.reply, meta: res }]);
+      if (res.preview?.items?.[0]?.dish_id) {
+        setLastDishId(res.preview.items[0].dish_id);
+        setLastRestaurantId(res.preview.restaurant_id);
+      }
       setToolTraceCount((c) => c + (res.tool_calls?.length || 0));
       setGuardrailCount((c) => c + (res.decision_reasons?.length || 0));
       if (res.refused || res.status === "refused") {
@@ -631,30 +639,32 @@ export default function HomePage() {
     return (
       <MotionConfig reducedMotion="user">
         <div className={`min-h-screen ${shell} tg-hero-bg transition-colors`}>
-          <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-            <button onClick={() => setPublicView("landing")} className="flex items-center">
-              <LogoWordmark size={30} />
-            </button>
-            <div className="flex items-center gap-2.5">
-              <button
-                onClick={toggleTheme}
-                aria-label="Toggle theme"
-                className="tg-btn-secondary rounded-xl p-2"
-              >
-                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          <header className="border-b border-border-subtle bg-raised">
+            <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-3.5">
+              <button onClick={() => setPublicView("landing")} className="flex items-center">
+                <LogoWordmark size={26} />
               </button>
-              <button
-                onClick={() => { setError(null); setPublicView("login"); }}
-                className="rounded-xl px-3.5 py-2 text-sm font-medium text-text-secondary transition hover:text-text-primary"
-              >
-                Login
-              </button>
-              <button
-                onClick={() => { setError(null); setPublicView("signup"); }}
-                className="tg-btn-primary rounded-xl px-4 py-2 text-sm font-semibold"
-              >
-                Sign Up
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={toggleTheme}
+                  aria-label="Toggle theme"
+                  className="tg-icon-btn p-2"
+                >
+                  {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </button>
+                <button
+                  onClick={() => { setError(null); setPublicView("login"); }}
+                  className="px-3.5 py-2 text-sm font-medium text-text-secondary transition hover:text-text-primary"
+                >
+                  Login
+                </button>
+                <button
+                  onClick={() => { setError(null); setPublicView("signup"); }}
+                  className="tg-btn-primary px-4 py-2 text-sm"
+                >
+                  Sign Up
+                </button>
+              </div>
             </div>
           </header>
 
@@ -668,7 +678,7 @@ export default function HomePage() {
                     Six Indian Cities · MCP Powered
                   </div>
                   <h1 className="tg-hero-h1 text-text-primary">
-                    Great food, ordered <em className="italic" style={{ color: "var(--accent)" }}>safely</em> by AI.
+                    Great food, ordered safely by AI.
                   </h1>
                   <p className="max-w-lg text-[1.0625rem] leading-[1.65] text-text-secondary">
                     Tell Genie your diet, allergies, and budget in plain language. Every decision explains its rule, blocks planted prompt injections, and waits for your explicit confirmation.
@@ -960,21 +970,19 @@ export default function HomePage() {
   return (
     <MotionConfig reducedMotion="user">
       <div className={`min-h-screen pb-20 md:pb-8 ${shell} transition-colors`}>
-        {/* Sticky Desktop & Mobile Header */}
-        <header className="sticky top-0 z-30 border-b border-border-subtle bg-base/90 backdrop-blur-md">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
-            <div className="flex items-center gap-3">
+        {/* Sticky Neutral Navbar (--bg-raised, 1px bottom border, underline active link) */}
+        <header className="sticky top-0 z-30 border-b border-border-subtle bg-raised">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-6">
               <button onClick={() => { setDetailRestaurant(null); setTab("discover"); }} className="flex items-center">
                 <LogoWordmark size={26} />
               </button>
-              <nav className="hidden items-center gap-1 rounded-xl border border-border-subtle bg-raised p-1 text-xs md:flex" aria-label="Main navigation">
+              <nav className="hidden items-center gap-5 text-[0.875rem] md:flex" aria-label="Main navigation">
                 {navItems.map(({ key, label }) => (
                   <button
                     key={key}
                     onClick={() => { setDetailRestaurant(null); setTab(key); }}
-                    className={`rounded-lg px-2.5 py-1.5 font-medium transition ${
-                      tab === key ? "tg-btn-primary" : "text-text-secondary hover:text-text-primary"
-                    }`}
+                    className={`tg-nav-link ${tab === key ? "tg-nav-link-active" : ""}`}
                   >
                     {label}
                   </button>
@@ -982,25 +990,25 @@ export default function HomePage() {
               </nav>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
-              <button onClick={toggleTheme} aria-label="Toggle theme" className="tg-btn-secondary rounded-xl p-2">
-                {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            <div className="flex items-center gap-2 text-[0.8125rem]">
+              <button onClick={toggleTheme} aria-label="Toggle theme" className="tg-icon-btn p-2">
+                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
               {profile && (
-                <span className="tg-badge-mono hidden items-center gap-1.5 rounded-full px-2.5 py-1 sm:inline-flex">
-                  <span className="tg-dot" style={{ backgroundColor: "var(--success)" }} />
+                <span className="tg-badge-mono hidden items-center gap-1.5 px-2.5 py-1 sm:inline-flex">
+                  <span className="tg-dot" style={{ backgroundColor: "var(--status-ok)" }} />
                   {profile.diet}
                 </span>
               )}
               <button
                 onClick={() => setCartOpen(true)}
-                className="tg-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold"
+                className="tg-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5"
               >
                 <ShoppingBag className="h-3.5 w-3.5" />
                 <span>{cartCount}</span>
               </button>
-              <button onClick={handleLogout} aria-label="Logout" className="tg-btn-secondary hidden rounded-xl p-2 sm:inline-flex">
-                <LogOut className="h-3.5 w-3.5" />
+              <button onClick={handleLogout} aria-label="Logout" className="tg-icon-btn hidden p-2 sm:inline-flex">
+                <LogOut className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -1023,24 +1031,24 @@ export default function HomePage() {
               />
             ) : (
               <div className="space-y-6">
-                {/* Discover Hero — #1C4A47 top-left to --bg-raised bottom-right */}
-                <section className="tg-discover-hero rounded-3xl p-6 md:p-8">
+                {/* Discover Hero — solid --bg-base, no gradient or colored panel */}
+                <section className="tg-discover-hero py-6 md:py-8">
                   <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-2">
-                      <span className="tg-badge-mono inline-flex items-center gap-2 rounded-full px-3 py-1">
-                        <span className="tg-dot" style={{ backgroundColor: "var(--teal)" }} />
+                    <div className="space-y-2.5">
+                      <span className="tg-badge-mono inline-flex items-center gap-2 px-3 py-1">
+                        <span className="tg-dot" style={{ backgroundColor: "var(--status-ok)" }} />
                         Guardrails: {(profile?.diet || "nonveg").toUpperCase()}
                         {profile?.allergens?.length ? ` • No ${profile.allergens.join(", ")}` : ""}
                       </span>
-                      <h1 className="tg-h2 text-text-primary">
+                      <h1 className="tg-hero-h1 text-text-primary">
                         What are you craving in {cityFilter}?
                       </h1>
                     </div>
                     <button
                       onClick={() => setTab("chat")}
-                      className="tg-btn-primary rounded-full px-5 py-2.5 text-sm font-semibold"
+                      className="tg-btn-primary px-5 py-2.5 text-sm"
                     >
-                      ✦ Order with Genie AI
+                      Order with Genie AI
                     </button>
                   </div>
                   <div className="mt-5 flex flex-wrap gap-2">
@@ -1106,33 +1114,30 @@ export default function HomePage() {
                               className="object-cover transition-transform duration-500 group-hover:scale-105"
                             />
                             <span
-                              className="tg-rating-badge absolute right-2.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold backdrop-blur"
-                              style={{ backgroundColor: "rgba(10, 20, 20, 0.85)", color: "var(--teal)" }}
+                              className="tg-rating-badge absolute right-2.5 top-2.5 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold backdrop-blur"
                             >
-                              ★ {r.rating}
+                              <span style={{ color: "var(--status-ok)" }}>★</span>
+                              {r.rating}
                             </span>
                             {r.injection_blocked && (
                               <span
-                                className="absolute left-2.5 top-2.5 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                                style={{ backgroundColor: "var(--danger)", color: "var(--text-on-accent)" }}
+                                className="absolute left-2.5 top-2.5 rounded px-2 py-0.5 text-[10px] font-semibold"
+                                style={{ backgroundColor: "var(--danger)", color: "#1A0F05" }}
                               >
                                 Blocked
                               </span>
                             )}
                           </div>
                           <div className="p-3.5">
-                            <div className="tg-eyebrow text-text-secondary">{r.cuisine}</div>
+                            <div className="text-[0.8125rem] text-text-secondary">{r.cuisine}</div>
                             <h3
-                              className="mt-1 truncate font-serif text-base font-semibold"
+                              className="tg-h3 mt-0.5 truncate"
                               style={{ color: "var(--text-primary)" }}
                             >
                               {r.name}
                             </h3>
-                            <p
-                              className="mt-0.5 text-xs"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {"₹".repeat(r.price_band)} · {r.open_hours}
+                            <p className="mt-0.5 text-[0.8125rem] text-text-secondary">
+                              <span>{"₹".repeat(r.price_band)}</span> · {r.open_hours}
                             </p>
                           </div>
                         </article>

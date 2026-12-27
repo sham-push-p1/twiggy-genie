@@ -162,16 +162,38 @@ def parse_intent(
     if pending_confirmation_token and any(re.search(p, low) for p in CONFIRM_PATTERNS):
         return ParsedIntent(kind="confirm", raw_text=text)
 
+    # Multi-turn swap: e.g. "swap the paneer for something less spicy"
+    if re.search(r"\b(?:swap|replace|change)\b", low) and re.search(r"\b(?:less\s+spicy|milder|mild|spicy|hotter|veg|jain)\b", low):
+        target_spice = "spicy" if re.search(r"\b(?:more\s+spicy|spicier|hotter|spicy)\b", low) else "mild"
+        target_diet = "jain" if "jain" in low else ("veg" if re.search(r"\b(?:veg|vegetarian)\b", low) else None)
+        return ParsedIntent(
+            kind="swap",
+            raw_text=text,
+            spice=target_spice,
+            diet=target_diet,
+        )
+
+    # Multi-turn quantity edit: e.g. "make it two" / "make it 3"
+    m_qty = re.search(r"\bmake\s+it\s+(two|three|four|five|\d+)\b", low)
+    if m_qty:
+        word_map = {"two": 2, "three": 3, "four": 4, "five": 5}
+        raw_q = m_qty.group(1)
+        qty_val = word_map.get(raw_q) or max(1, int(raw_q))
+        if last_dish_id:
+            return ParsedIntent(kind="modify_qty", raw_text=text, quantity=qty_val)
+        return ParsedIntent(
+            kind="clarify",
+            raw_text=text,
+            clarify_question=f"Which dish would you like to make {qty_val} of?",
+        )
+
     if any(re.search(p, low) for p in AMBIGUOUS_PATTERNS):
-        if "make it" in low and last_dish_id:
-            pass  # Follow-up quantity update with existing context
-        else:
-            q = (
-                "Which dish would you like to order two of?"
-                if "make it" in low
-                else "Could you tell me what cuisine, dish, spice level, and budget you'd like?"
-            )
-            return ParsedIntent(kind="clarify", raw_text=text, clarify_question=q)
+        q = (
+            "Which dish would you like to order two of?"
+            if "make it" in low
+            else "Could you tell me what cuisine, dish, spice level, and budget you'd like?"
+        )
+        return ParsedIntent(kind="clarify", raw_text=text, clarify_question=q)
 
     diet: Optional[str] = None
     if re.search(r"\bjain\b", low):

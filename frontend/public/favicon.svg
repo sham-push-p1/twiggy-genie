@@ -4,6 +4,5 @@
   <path d="M12.5 26H18.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
   <path d="M8.5 19.5C6.2 19.2 4.8 17.7 5 16C5.2 14.5 6.8 14 8.2 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
   <path d="M14 15L15.5 12.8L17 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M25.5 6.2L26.35 8.65L28.8 9.5L26.35 10.35L25.5 12.8L24.65 10.35L22.2 9.5L24.65 8.65L25.5 6.2Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="25.5" cy="4.2" r="1.4" fill="currentColor"/>
+  <path d="M25.5 6.2L26.35 8.65L28.8 9.5L26.35 10.35L25.5 12.8L24.65 10.35L22.2 9.5L24.65 8.65L25.5 6.2Z" fill="currentColor"/>
 </svg>
